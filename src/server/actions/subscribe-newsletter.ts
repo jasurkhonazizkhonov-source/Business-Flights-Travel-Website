@@ -46,9 +46,9 @@ export async function subscribeToNewsletter(input: NewsletterInput): Promise<Sub
 
   // Signed like the other two calls (signing v2: method, path, company, exact body, one-time nonce). The visitor IP this server observed travels inside the signed
   // context ONLY so the CRM can apply a per-visitor rate limit to this public route (its own limiter cannot see the visitor behind the website's server); the CRM
-  // stores no subscriber IP.
+  // stores no subscriber IP. Nothing else about the visitor is needed for that, so the approximate location is NOT sent with a sign-up.
   const { info: submissionInfo } = captureSubmissionInfo(headerList);
-  const sign = createRequestSigner(submissionInfo, api.config.ingestSecret);
+  const sign = createRequestSigner({ ip: submissionInfo.ip, capturedAt: submissionInfo.capturedAt }, api.config.ingestSecret);
   const outcome = await postNewsletterSubscription({ config: api.config, email: parsed.data.email, source: "website", sign });
   if (outcome.status === "ok") return { ok: true, alreadySubscribed: false };
 

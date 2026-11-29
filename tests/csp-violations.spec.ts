@@ -59,7 +59,10 @@ test.describe("browser flows under the real policy", () => {
     await page.goto("/flights");
     await page.waitForLoadState("networkidle");
     const from = page.getByRole("combobox", { name: /Flight 1 — From/ });
-    await from.fill("Lon");
+    // Typed key by key, as a visitor does: in WebKit, Playwright's fill() now and then leaves a controlled input without the change (1 of 5 runs here; typing passed 12 of 12), so
+    // the list never opened and the lookup then found only the hidden <option>s of the phone country selector.
+    await from.click();
+    await from.pressSequentially("Lon", { delay: 40 });
     await expect(page.getByRole("option").first()).toBeVisible({ timeout: 15_000 });
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: /depart/i }).first().click().catch(() => undefined);

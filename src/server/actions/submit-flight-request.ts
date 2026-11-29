@@ -9,6 +9,7 @@ import { describeError } from "@/lib/safe-error";
 import { isSpamSubmission } from "@/lib/anti-spam";
 import { checkPhoneNumber, phoneProblemMessage } from "@/lib/phone";
 import { findAirportByIata } from "@/data/airports";
+import { canonicalSegments } from "@/lib/canonical-segments";
 import { flightRequestSchema, type FlightRequestInput } from "@/lib/validations/flight-request";
 import { sendFlightRequestNotification, type FlightRequestSegment } from "@/lib/email/flight-request-notification";
 import { captureSubmissionInfo } from "@/lib/submission-info";
@@ -99,13 +100,14 @@ export async function submitFlightRequest(input: FlightRequestInput): Promise<Su
 
   const startedAt = performance.now();
 
-  // The airports are checked against the application-owned dataset (src/data/airports.ts) - the one the autocomplete offered them from - not
-  // against client-supplied name/city/country text. The CRM resolves the IATA codes itself.
-  const firstSegment = data.segments[0];
-  const [canonicalFrom, canonicalTo] = await Promise.all([findAirportByIata(firstSegment.from.iata), findAirportByIata(firstSegment.to.iata)]);
-  if (!canonicalFrom || !canonicalTo) {
+  // EVERY leg's airports are checked against the application-owned dataset (src/data/airports.ts) - the one the autocomplete offered them from - and the client's own
+  // name/city/country text is discarded (src/lib/canonical-segments.ts). The CRM resolves the IATA codes itself.
+  const segments = await canonicalSegments(data.segments, findAirportByIata);
+  if (!segments) {
     return friendlyError("One of the selected airports could not be found. Please reselect your origin and destination.");
   }
+  const firstSegment = segments[0];
+  const { from: canonicalFrom, to: canonicalTo } = firstSegment;
 
   const api = crmApiConfig("flight-inquiry", "flight request");
   if (!api.ok) return friendlyError();
@@ -171,7 +173,7 @@ export async function submitFlightRequest(input: FlightRequestInput): Promise<Su
   // Internal-only notification to the Business Flights Travel team - NOT the customer-facing response, which is unchanged either way. Queued
   // AFTER the CRM has the lead, so an email failure can never roll back (or appear to roll back) a successful submission; it runs after the
   // response because the SMTP path has a real worst-case latency (~20s, src/lib/email/mailer.ts) that must never make the customer wait.
-  const emailSegments: FlightRequestSegment[] = data.segments.map((seg, i) => (i === 0 ? { from: canonicalFrom, to: canonicalTo, departureDate: seg.departureDate } : seg));
+  const emailSegments: FlightRequestSegment[] = segments.map(({ from, to, departureDate }) => ({ from, to, departureDate }));
   await afterResponse(
     () =>
       sendFlightRequestNotification(

@@ -63,11 +63,11 @@ runtime-role grants), `src/lib/{prisma,db-tls,db-error,schema-guard,…}.ts`, `s
 
 ## 3. Assumptions and compatibility risks
 
-1. The CRM release that contains the website API **and its migration `20261016000100_lead_ingest_fingerprint`** is deployed by the CRM owner. That is
-   the CRM pull request at commit `01e809d` (branch `work/website-api-minimal-20261021`; **not merged, not deployed**; the website's client was
-   verified against that build, see `docs/CRM_API_INTEGRATION.md`). The production database was last reported with 72 migrations, i.e. **without**
-   that one (re-confirm on the VPS); without it the flight endpoint cannot store a lead and every flight request shows the friendly error. The website
-   does not and must not apply migrations.
+1. The CRM release that contains the website API **and all of that release's migrations** is deployed by the CRM owner **before** the website needs
+   it. Confirm on the VPS which CRM commit is live and that its migrations are applied (this repository cannot know either; earlier versions of this
+   guide named a commit that is no longer current). Without them the flight endpoint cannot store a lead and every flight request shows the friendly
+   error. The website's client and request signing must have been run against that CRM release (`docs/CRM_API_INTEGRATION.md`). The website does not
+   and must not apply migrations.
 2. **The private network path is NOT verified for the live CRM stack.** The defaults in `compose.yaml` - network `compass-tools-website-api` (the CRM
    answering as `compass-crm`) and network `compass-tools_web` - describe the CRM *release branch's* Compose layout (`4d33c29`: networks `data`, `web`
    and `website_api`). The CRM pull request contains **no Compose file**, so it defines no network and no alias at all. The live production CRM stack

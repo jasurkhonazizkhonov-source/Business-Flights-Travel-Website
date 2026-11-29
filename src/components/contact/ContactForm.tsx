@@ -18,7 +18,7 @@ import { focusFieldError } from "@/lib/focus-field-error";
 import { getPhoneValidatorState, loadPhoneValidator, type PhoneErrorFor } from "@/lib/phone-validator";
 import { useVisitorHint } from "@/hooks/useVisitorHint";
 import { useAdoptEarlyInputs } from "@/hooks/useAdoptEarlyInputs";
-import { adoptEarlyPhone } from "@/lib/early-input-phone";
+import { PHONE_NOT_KEPT_MESSAGE, adoptEarlyPhone } from "@/lib/early-input-phone";
 import { cn } from "@/lib/cn";
 
 type FormErrors = Record<string, string>;
@@ -53,7 +53,7 @@ export function ContactForm() {
     "c-firstName": setFirstName,
     "c-lastName": setLastName,
     "c-email": setEmail,
-    "c-phone": (v) => adoptEarlyPhone(v, setPhone),
+    "c-phone": (v) => adoptEarlyPhone(v, setPhone, () => setErrors((prev) => ({ ...prev, phone: PHONE_NOT_KEPT_MESSAGE }))),
     "c-subject": (v) => {
       if (CONTACT_SUBJECT_OPTIONS.some((s) => s.value === v)) setSubject(v as ContactSubject);
     },
@@ -218,6 +218,7 @@ export function ContactForm() {
           </label>
           <input
             id="c-firstName"
+            data-early-input
             autoComplete="given-name"
             value={firstName}
             onChange={(e) => setFirstName(e.target.value)}
@@ -237,6 +238,7 @@ export function ContactForm() {
           </label>
           <input
             id="c-lastName"
+            data-early-input
             autoComplete="family-name"
             value={lastName}
             onChange={(e) => setLastName(e.target.value)}
@@ -256,6 +258,7 @@ export function ContactForm() {
           </label>
           <input
             id="c-email"
+            data-early-input
             type="email"
             autoComplete="email"
             value={email}
@@ -298,6 +301,7 @@ export function ContactForm() {
           </label>
           <select
             id="c-subject"
+            data-early-input
             value={subject}
             onChange={(e) => setSubject(e.target.value as ContactSubject)}
             aria-required="true"
@@ -326,6 +330,7 @@ export function ContactForm() {
           </label>
           <textarea
             id="c-message"
+            data-early-input
             rows={5}
             value={message}
             onChange={(e) => setMessage(e.target.value)}

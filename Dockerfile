@@ -40,7 +40,7 @@ FROM deps AS builder
 COPY . .
 ENV NEXT_OUTPUT=standalone \
     NODE_OPTIONS=--max-old-space-size=3072
-# No CRM_API_* here, on purpose: the build never contacts the CRM (pages are static; the CRM is only called by the form server actions at run time).
+# No CRM_API_* here, on purpose: the build never contacts the CRM (it is only called by the form server actions at run time).
 RUN npm run build \
  && test -f .next/standalone/server.js
 

@@ -7,24 +7,33 @@ import { ChevronDown, ArrowRight } from "lucide-react";
 import type { NavMenuRegion } from "@/data/destinations";
 import { useClickOutside } from "@/hooks/useClickOutside";
 import { cn } from "@/lib/cn";
+import { closeOnFocusLeaving, returnFocusToTrigger } from "@/lib/popover-focus";
 
 export function DestinationsMegaMenu({ active, regions }: { active: boolean; regions: NavMenuRegion[] }) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useClickOutside(containerRef, () => setOpen(false), open);
+  // Escape, an outside click, the pointer leaving or a link chosen: focus that was on one of the links goes back to the menu's button.
+  function close() {
+    returnFocusToTrigger(containerRef.current, buttonRef.current);
+    setOpen(false);
+  }
+  useClickOutside(containerRef, close, open);
 
   function openNow() {
     if (closeTimer.current) clearTimeout(closeTimer.current);
     setOpen(true);
   }
   function closeSoon() {
-    closeTimer.current = setTimeout(() => setOpen(false), 150);
+    closeTimer.current = setTimeout(close, 150);
   }
 
   return (
-    <div ref={containerRef} className="relative" onMouseEnter={openNow} onMouseLeave={closeSoon}>
+    // Focus moving on to the page closes the menu, which would otherwise stay over it.
+    <div ref={containerRef} className="relative" onMouseEnter={openNow} onMouseLeave={() => closeSoon()} onBlur={closeOnFocusLeaving(() => setOpen(false))}>
       <button
+        ref={buttonRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="true"
@@ -64,6 +73,10 @@ export function DestinationsMegaMenu({ active, regions }: { active: boolean; reg
         initial={false}
         transition={{ duration: 0.16, ease: "easeOut" }}
         inert={!open}
+        // A chosen link (click or Enter) leaves the header in place: without this the menu stayed open over the new page for a keyboard or touch user.
+        onClick={(event) => {
+          if ((event.target as Element).closest("a")) close();
+        }}
         className="absolute left-1/2 top-full z-40 mt-3 w-[min(56rem,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl border border-[var(--color-navy-950)]/8 bg-white p-6 shadow-2xl"
       >
         <div className="grid grid-cols-2 gap-x-6 gap-y-6 sm:grid-cols-3 lg:grid-cols-7">

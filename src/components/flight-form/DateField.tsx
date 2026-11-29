@@ -12,6 +12,7 @@ import { useFullWidthPopover } from "@/hooks/useFullWidthPopover";
 import { cn } from "@/lib/cn";
 import { maxSelectableDate } from "@/lib/flight-date-window";
 import { FieldError } from "@/components/forms/FieldError";
+import { closeOnFocusLeaving, returnFocusToTrigger } from "@/lib/popover-focus";
 
 // react-day-picker (+ its CSS, pulled in inside DayPickerCalendar.tsx) is
 // fetched as its own chunk instead of bundling straight into this
@@ -69,12 +70,15 @@ export function DateField({
   const [pending, setPending] = useState<Date | undefined>();
   const pointerRef = useRef<PointerKind>("mouse");
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const labelId = useId();
   const valueId = useId();
   const errorId = useId();
   const summaryId = useId();
 
   function close() {
+    // A day chosen, or Escape pressed, from inside the calendar.
+    returnFocusToTrigger(containerRef.current, triggerRef.current);
     setOpen(false);
     setPreview(undefined);
     setPending(undefined);
@@ -112,11 +116,13 @@ export function DateField({
   }
 
   return (
-    <div className="relative" ref={containerRef}>
+    // Focus moving on to another field closes the calendar, which would otherwise stay over the fields below it.
+    <div className="relative" ref={containerRef} onBlur={(event) => closeOnFocusLeaving(close)(event)}>
       <label id={labelId} className="mb-1.5 block text-xs font-semibold tracking-wide text-[var(--color-navy-700)]">
         {label}
       </label>
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => (open ? close() : setOpen(true))}
         aria-haspopup="dialog"

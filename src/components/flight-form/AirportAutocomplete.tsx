@@ -8,6 +8,7 @@ import { cn } from "@/lib/cn";
 import { prefetchAirports, searchAirports } from "@/data/airports";
 import type { AirportOption } from "@/lib/validations/flight-request";
 import { FieldError } from "@/components/forms/FieldError";
+import { closeOnFocusLeaving } from "@/lib/popover-focus";
 
 function labelFor(airport: AirportOption | null): string {
   return airport ? `${airport.city} (${airport.iata})` : "";
@@ -45,6 +46,8 @@ export function AirportAutocomplete({
 }) {
   const [query, setQuery] = useState(labelFor(value));
   const [results, setResults] = useState<AirportOption[]>([]);
+  // The text the suggestions on screen were found for: for a moment after typing they still belong to the earlier text.
+  const [resultsFor, setResultsFor] = useState("");
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   // -1 = no option highlighted (plain typing). Set by ArrowUp/ArrowDown,
@@ -67,14 +70,25 @@ export function AirportAutocomplete({
     setHighlightedIndex(-1);
   }
 
+  // The list scrolls (eight suggestions do not fit): the one the arrow keys reach is brought into view.
+  function highlight(index: number) {
+    setHighlightedIndex(index);
+    document.getElementById(`${listboxId}-option-${index}`)?.scrollIntoView({ block: "nearest" });
+  }
+
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (!showResults) return;
+    // Arrow keys and Enter act only on suggestions for what is in the field now; while the new ones are on their way they do nothing (Escape still closes).
+    if (resultsFor !== trimmedQuery && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter")) {
+      e.preventDefault();
+      return;
+    }
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setHighlightedIndex((i) => (i + 1) % results.length);
+      highlight((highlightedIndex + 1) % results.length);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setHighlightedIndex((i) => (i <= 0 ? results.length - 1 : i - 1));
+      highlight(highlightedIndex <= 0 ? results.length - 1 : highlightedIndex - 1);
     } else if (e.key === "Enter") {
       if (highlightedIndex < 0) return; // let the form submit normally when nothing is highlighted
       e.preventDefault();
@@ -170,10 +184,12 @@ export function AirportAutocomplete({
         .then((found) => {
           if (requestIdRef.current !== requestId) return; // superseded by a newer keystroke
           setResults(found);
+          setResultsFor(trimmedQuery);
         })
         .catch(() => {
           if (requestIdRef.current !== requestId) return;
           setResults([]);
+          setResultsFor(trimmedQuery);
         })
         .finally(() => {
           if (requestIdRef.current === requestId) setLoading(false);
@@ -198,7 +214,7 @@ export function AirportAutocomplete({
   const Icon = icon === "from" ? PlaneTakeoff : PlaneLanding;
 
   return (
-    <div className="relative" ref={containerRef}>
+    <div className="relative" ref={containerRef} onBlur={closeOnFocusLeaving(() => setOpen(false))}>
       {labelAction === undefined ? (
         <label id={labelId} className="mb-1.5 block text-xs font-semibold tracking-wide text-[var(--color-navy-700)]">
           {label}
@@ -283,6 +299,8 @@ export function AirportAutocomplete({
             inert={!showResults}
             className="absolute z-30 mt-2 max-h-72 w-full max-w-[calc(100vw-2.5rem)] overflow-auto rounded-xl border border-[var(--color-navy-950)]/10 bg-white py-1.5 shadow-xl"
             role="listbox"
+            // Chrome makes a scrolling box with no Tab stop inside it a Tab stop itself; the list is driven from the input.
+            tabIndex={-1}
           >
             {results.map((r, i) => (
               <li key={r.iata}>
@@ -290,6 +308,8 @@ export function AirportAutocomplete({
                   id={`${listboxId}-option-${i}`}
                   type="button"
                   role="option"
+                  // The combobox pattern: the suggestions are chosen with the arrow keys and Enter (or a click); Tab goes to the next field.
+                  tabIndex={-1}
                   aria-selected={value?.iata === r.iata}
                   onClick={() => selectOption(r)}
                   onMouseEnter={() => setHighlightedIndex(i)}

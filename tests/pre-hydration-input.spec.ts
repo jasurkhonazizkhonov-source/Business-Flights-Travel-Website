@@ -8,13 +8,16 @@ import { test, expect, type Page } from "@playwright/test";
 // has NOT happened yet, release the chunks, and check what the visitor sees afterwards. Real keystrokes, not fill(): fill() is what autofill looks like, and one case below
 // uses it on purpose for that.
 
-const HOLD_MS = 8000; // longer than the slowest test below takes to type, so hydration cannot finish while a visitor is still typing
-
-async function holdChunks(page: Page) {
+// Every JavaScript chunk is held until the test itself releases it (a gate, not a timer: with a fixed delay, typing on a loaded machine could outlast it and hydration then happened in
+// the middle of the test). Returns the release function; every test releases before it waits for hydration.
+async function holdChunks(page: Page): Promise<() => void> {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
   await page.route("**/_next/static/chunks/*.js", async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, HOLD_MS));
+    await gate;
     await route.continue().catch(() => undefined);
   });
+  return release;
 }
 const hydrated = (page: Page, formSelector: string) =>
   page.evaluate((selector) => {
@@ -30,7 +33,7 @@ test.describe("text entered before hydration survives it", () => {
   test.setTimeout(90_000);
 
   test("contact form: names, email, subject and message typed before hydration are still there after it, and are what gets validated", async ({ page }) => {
-    await holdChunks(page);
+    const release = await holdChunks(page);
     await page.goto("/contact", { waitUntil: "commit" });
     await page.waitForSelector("#c-firstName", { state: "attached" });
     expect(await hydrated(page, "form:has(#c-firstName)"), "the test is only meaningful before hydration").toBe(false);
@@ -45,6 +48,7 @@ test.describe("text entered before hydration survives it", () => {
     await page.keyboard.type("A message typed before the page was ready.", { delay: 5 });
     expect(await hydrated(page, "form:has(#c-firstName)"), "still not hydrated while the visitor was typing").toBe(false);
 
+    release();
     await waitHydrated(page, "form:has(#c-firstName)");
     await expect(page.locator("#c-firstName")).toHaveValue("Dana");
     await expect(page.locator("#c-lastName")).toHaveValue("Visitor");
@@ -61,20 +65,40 @@ test.describe("text entered before hydration survives it", () => {
     await expect(page.locator("#c-message-error")).toHaveCount(0);
   });
 
+  // A number without "+" and the country code cannot be taken back without guessing the country. It used to vanish without a word.
+  for (const { path, form, prefix, label } of [
+    { path: "/contact", form: "form:has(#c-firstName)", prefix: "c-", label: "contact form" },
+    { path: "/flights", form: "form:has(#firstName)", prefix: "", label: "flight form" },
+  ]) {
+    test(`${label}: a national-format phone number typed before hydration is asked for again, not silently dropped`, async ({ page }) => {
+      const release = await holdChunks(page);
+      await page.goto(path, { waitUntil: "commit" });
+      await page.waitForSelector(`#${prefix}phone`, { state: "attached" });
+      expect(await hydrated(page, form)).toBe(false);
+      await page.locator(`#${prefix}phone`).click();
+      await page.keyboard.type("07700 900123", { delay: 10 });
+      release();
+      await waitHydrated(page, form);
+      await expect(page.locator(`#${prefix}phone-error`)).toHaveText("Please enter your phone number again, starting with + and the country code, or choose your country first.");
+      await expect(page.locator(`#${prefix}phone`)).not.toHaveValue(/900123/);
+    });
+  }
+
   test("a browser autofill before hydration (the same input events as fill) is kept too", async ({ page }) => {
-    await holdChunks(page);
+    const release = await holdChunks(page);
     await page.goto("/contact", { waitUntil: "commit" });
     await page.waitForSelector("#c-email", { state: "attached" });
     expect(await hydrated(page, "form:has(#c-firstName)")).toBe(false);
     await page.locator("#c-firstName").fill("Auto");
     await page.locator("#c-email").fill("auto.fill@example.org");
+    release();
     await waitHydrated(page, "form:has(#c-firstName)");
     await expect(page.locator("#c-firstName")).toHaveValue("Auto");
     await expect(page.locator("#c-email")).toHaveValue("auto.fill@example.org");
   });
 
   test("flight request form: names and email typed before hydration survive it", async ({ page }) => {
-    await holdChunks(page);
+    const release = await holdChunks(page);
     await page.goto("/flights", { waitUntil: "commit" });
     await page.waitForSelector("#firstName", { state: "attached" });
     expect(await hydrated(page, "form:has(#firstName)")).toBe(false);
@@ -84,6 +108,7 @@ test.describe("text entered before hydration survives it", () => {
     await page.keyboard.type("Traveller", { delay: 15 });
     await page.locator("#email").click();
     await page.keyboard.type("sam.traveller@example.org", { delay: 5 });
+    release();
     await waitHydrated(page, "form:has(#firstName)");
     await expect(page.locator("#firstName")).toHaveValue("Sam");
     await expect(page.locator("#lastName")).toHaveValue("Traveller");
@@ -91,7 +116,7 @@ test.describe("text entered before hydration survives it", () => {
   });
 
   test("newsletter form: an address typed before hydration survives it", async ({ page }) => {
-    await holdChunks(page);
+    const release = await holdChunks(page);
     await page.goto("/", { waitUntil: "commit" });
     const field = page.locator("input[type=email][id$='-email']").last();
     await field.waitFor({ state: "attached" });
@@ -100,6 +125,7 @@ test.describe("text entered before hydration survives it", () => {
     await field.scrollIntoViewIfNeeded();
     await field.click();
     await page.keyboard.type("news.reader@example.org", { delay: 5 });
+    release();
     await waitHydrated(page, `form:has(#${id})`);
     await expect(field).toHaveValue("news.reader@example.org");
   });
@@ -114,5 +140,95 @@ test.describe("text entered before hydration survives it", () => {
     // The early script is closed for that field once its form has hydrated: nothing typed now is remembered for a later mount.
     const remembered = await page.evaluate(() => (window as unknown as { __bftEarlyInputs?: Record<string, string> }).__bftEarlyInputs?.["c-firstName"]);
     expect(remembered).toBeUndefined();
+  });
+});
+
+test.describe("what the early script keeps", () => {
+  test.setTimeout(90_000);
+
+  test("only the fields a form takes back are recorded, and nothing is left behind after hydration", async ({ page }) => {
+    const release = await holdChunks(page);
+    await page.goto("/contact", { waitUntil: "commit" });
+    await page.waitForSelector("#c-firstName", { state: "attached" });
+    expect(await hydrated(page, "form:has(#c-firstName)")).toBe(false);
+    // A marked field, and three that no form takes back: the hidden honeypot, an unmarked field and a password field (even a marked one is never copied).
+    await page.evaluate(() => {
+      const extra = document.createElement("input");
+      extra.id = "probe-unmarked";
+      const secret = document.createElement("input");
+      secret.id = "probe-password";
+      secret.type = "password";
+      secret.setAttribute("data-early-input", "true");
+      document.body.append(extra, secret);
+      for (const [id, value] of [["c-firstName", "Kept"], ["c-website", "honeypot-text"], ["probe-unmarked", "unmarked-text"], ["probe-password", "password-text"]]) {
+        const field = document.getElementById(id) as HTMLInputElement;
+        field.value = value;
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    const recorded = await page.evaluate(() => ({ ...(window as unknown as { __bftEarlyInputs: Record<string, string> }).__bftEarlyInputs }));
+    expect(recorded).toEqual({ "c-firstName": "Kept" });
+    release();
+    await waitHydrated(page, "form:has(#c-firstName)");
+    await expect(page.locator("#c-firstName")).toHaveValue("Kept");
+    // Taken back, so no longer held; and typing afterwards is not recorded.
+    await page.locator("#c-lastName").fill("Later");
+    await expect.poll(() => page.evaluate(() => Object.keys((window as unknown as { __bftEarlyInputs: Record<string, string> }).__bftEarlyInputs))).toEqual([]);
+  });
+
+  test("a reload starts empty: nothing typed is stored anywhere that outlives the page", async ({ page }) => {
+    await page.goto("/contact");
+    await waitHydrated(page, "form:has(#c-firstName)");
+    await page.locator("#c-firstName").fill("Ephemeral");
+    await page.locator("#c-email").fill("ephemeral@example.org");
+    const stores = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie, location.href]));
+    expect(stores).not.toMatch(/Ephemeral|ephemeral@/);
+    await page.reload();
+    await waitHydrated(page, "form:has(#c-firstName)");
+    await expect(page.locator("#c-firstName")).toHaveValue("");
+    await expect(page.locator("#c-email")).toHaveValue("");
+  });
+});
+
+test.describe("several forms, and a form that mounts again", () => {
+  test.setTimeout(90_000);
+
+  test("two forms on one page each get back only their own text", async ({ page }) => {
+    const release = await holdChunks(page);
+    await page.goto("/flights", { waitUntil: "commit" });
+    const news = page.locator("input[type=email][id$='-email']").last();
+    await news.waitFor({ state: "attached" });
+    await page.waitForSelector("#email", { state: "attached" });
+    expect(await hydrated(page, "form:has(#firstName)")).toBe(false);
+    await page.locator("#email").click();
+    await page.keyboard.type("flight.form@example.org", { delay: 5 });
+    await news.scrollIntoViewIfNeeded();
+    await news.click();
+    await page.keyboard.type("footer.news@example.org", { delay: 5 });
+    release();
+    await waitHydrated(page, "form:has(#firstName)");
+    await waitHydrated(page, `form:has(#${await news.getAttribute("id")})`);
+    await expect(page.locator("#email")).toHaveValue("flight.form@example.org");
+    await expect(news).toHaveValue("footer.news@example.org");
+    await expect(page.locator("#firstName")).toHaveValue("");
+  });
+
+  test("leaving the page and coming back by in-site links shows an empty form: the early text is never replayed into a new mount", async ({ page }) => {
+    const release = await holdChunks(page);
+    await page.goto("/contact", { waitUntil: "commit" });
+    await page.waitForSelector("#c-firstName", { state: "attached" });
+    expect(await hydrated(page, "form:has(#c-firstName)")).toBe(false);
+    await page.locator("#c-firstName").click();
+    await page.keyboard.type("Once", { delay: 15 });
+    release();
+    await waitHydrated(page, "form:has(#c-firstName)");
+    await expect(page.locator("#c-firstName")).toHaveValue("Once");
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await page.locator("footer a[href='/privacy-policy']").first().click();
+    await page.waitForURL("**/privacy-policy");
+    await page.locator("footer a[href='/contact']").first().click();
+    await page.waitForURL("**/contact");
+    await waitHydrated(page, "form:has(#c-firstName)");
+    await expect(page.locator("#c-firstName")).toHaveValue("");
   });
 });

@@ -157,7 +157,8 @@ export default async function FlightsPage({ searchParams }: PageProps<"/flights"
         </Reveal>
       </section>
 
-      <section className="border-t border-[var(--color-navy-950)]/8 py-14 text-center">
+      {/* px-4 sm:px-6: the side padding every other section has (without it this line ran into the edges of a narrow phone). */}
+      <section className="border-t border-[var(--color-navy-950)]/8 px-4 py-14 text-center sm:px-6">
         <Reveal>
           <p className="text-sm text-[var(--color-navy-950)]/65">
             Prefer to talk it through first? Call {CONTACT_PHONE_DISPLAY} or see our{" "}

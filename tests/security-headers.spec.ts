@@ -27,6 +27,7 @@ test.describe("security headers", () => {
       expect(h["x-frame-options"]).toBe("DENY");
       expect(h["x-content-type-options"]).toBe("nosniff");
       expect(h["referrer-policy"]).toBe("strict-origin-when-cross-origin");
+      expect(h["cross-origin-opener-policy"]).toBe("same-origin");
       // Only geolocation is granted, and only to this site's own pages; everything else stays denied (and so is every frame, since framing is refused).
       const policy = h["permissions-policy"] ?? "";
       expect(policy).toContain("geolocation=(self)");
@@ -47,6 +48,7 @@ test.describe("security headers", () => {
     expect(h["content-security-policy"]).toContain("default-src 'self'");
     expect(h["x-content-type-options"]).toBe("nosniff");
     expect(h["x-frame-options"]).toBe("DENY");
+    expect(h["cross-origin-opener-policy"]).toBe("same-origin");
     expect(h["strict-transport-security"]).toBe("max-age=63072000");
     expect(h["set-cookie"]).toBeUndefined();
   });

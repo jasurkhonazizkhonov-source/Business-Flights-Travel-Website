@@ -79,6 +79,7 @@ export function NewsletterForm({ variant = "dark", idPrefix = "newsletter" }: { 
         </label>
         <input
           id={emailId}
+          data-early-input
           type="email"
           autoComplete="email"
           required

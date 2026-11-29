@@ -30,6 +30,11 @@ const INFRASTRUCTURE_SPECS = [
   /server-action-surface\.spec\.ts$/, // static scan + the build's server-reference manifest: exactly three public actions, exactly three read-only API routes
   /csp-nonce\.spec\.ts$/, // pure policy tests + standalone servers: a nonce per response, injection refused, the run-time kill switch
   /crm-contract-fixtures\.spec\.ts$/, // the payloads this website sends, as fixtures a copy of which the CRM validates against its real schema
+  /canonical-segments\.spec\.ts$/, // pure: every flight leg takes its airport text from the site's own list
+  /image-optimizer\.spec\.ts$/, // pure pattern checks + a standalone server: what /_next/image accepts
+  /input-normalization\.spec\.ts$/, // pure: one-line form fields on the server, and accent-insensitive airport matching
+  /seasonal-calendar\.spec\.ts$/, // pure: holiday dates, priority and time zones for the seasonal decoration
+  /seasonal-switch-e2e\.spec\.ts$/, // two standalone servers: the run-time switch for the decoration
 ];
 const VIEWPORT_PROJECTS = ["Desktop Chrome", "Mobile 320", "Mobile 375", "Mobile 390"];
 
@@ -83,8 +88,13 @@ export default defineConfig({
     // OTHER BROWSER ENGINES, opt in (BFT_ENGINES=1; the engines are installed with `npx playwright install firefox webkit`, which is a local developer download and
     // changes no project dependency): Firefox (Gecko) at desktop and phone width, and WebKit (Safari's engine) as an iPhone and as a desktop. They run the same viewport
     // specs; tests that depend on Chromium-only features declare it and skip there. Not part of the default run, so the standard suite is unchanged.
+    // Windows note: if Firefox fails with "side-by-side configuration is incorrect" (its own mozglue assembly is not resolved from the install under AppData), copy the installed
+    // firefox-* and winldd-* folders to another directory and set PLAYWRIGHT_BROWSERS_PATH to it for the Firefox projects; no system component is needed.
+    // "Edge Desktop" uses the Microsoft Edge installed on the machine; "Tablet 768" is a touch tablet width in Chromium.
     ...(process.env.BFT_ENGINES === "1"
       ? [
+          { name: "Edge Desktop", testIgnore: INFRASTRUCTURE_SPECS, use: { ...devices["Desktop Edge"], channel: "msedge" } },
+          { name: "Tablet 768", testIgnore: INFRASTRUCTURE_SPECS, use: { viewport: { width: 768, height: 1024 }, hasTouch: true, isMobile: true } },
           { name: "Firefox Desktop", testIgnore: INFRASTRUCTURE_SPECS, use: { ...devices["Desktop Firefox"] } },
           { name: "Firefox 390", testIgnore: INFRASTRUCTURE_SPECS, use: { ...devices["Desktop Firefox"], viewport: { width: 390, height: 844 } } },
           { name: "WebKit iPhone", testIgnore: INFRASTRUCTURE_SPECS, use: { ...devices["iPhone 13"] } },

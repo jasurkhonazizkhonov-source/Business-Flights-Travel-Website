@@ -45,6 +45,7 @@ function PlainPhoneInputFallback({
   return (
     <input
       id={id}
+      data-early-input
       type="tel"
       inputMode="tel"
       autoComplete="tel"

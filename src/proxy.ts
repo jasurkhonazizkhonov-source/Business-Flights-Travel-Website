@@ -26,6 +26,8 @@ export function proxy(request: NextRequest) {
 }
 
 // Not for the build's own static files (they are not documents and are served with long-lived caching): everything else, including the API routes and the 404 page.
+// Requests that announce themselves as prefetches are NOT excluded (Next's example excludes them): a browser can prefetch a whole document with a
+// "Purpose: prefetch" header and show that very response on navigation, which would then be a page with no Content-Security-Policy.
 export const config = {
-  matcher: [{ source: "/((?!_next/static|_next/image|favicon.ico).*)", missing: [{ type: "header", key: "next-router-prefetch" }, { type: "header", key: "purpose", value: "prefetch" }] }],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
 };

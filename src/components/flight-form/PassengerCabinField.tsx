@@ -12,6 +12,7 @@ import { useScrollPopoverIntoView } from "@/hooks/useScrollPopoverIntoView";
 // flight-request-options.ts.
 import { CABIN_CLASSES } from "@/lib/validations/flight-request-options";
 import { cn } from "@/lib/cn";
+import { closeOnFocusLeaving, returnFocusToTrigger } from "@/lib/popover-focus";
 
 const CABIN_LABELS: Record<(typeof CABIN_CLASSES)[number], string> = {
   ECONOMY: "Economy",
@@ -46,20 +47,21 @@ function Stepper({
       <div className="flex items-center gap-2.5">
         <button
           type="button"
-          disabled={value <= min}
-          onClick={() => onChange(Math.max(min, value - 1))}
+          // aria-disabled, not disabled: pressing a button down to its limit must not drop keyboard focus. At the limit the press does nothing.
+          aria-disabled={value <= min}
+          onClick={() => value > min && onChange(value - 1)}
           aria-label={`Decrease ${label}`}
-          className="flex h-11 w-11 shrink-0 items-center sm:h-10 sm:w-10 pointer-coarse:h-11 pointer-coarse:w-11 justify-center rounded-full border border-[var(--color-navy-950)]/15 text-[var(--color-navy-900)] transition-colors hover:bg-[var(--color-cream-100)] disabled:opacity-30"
+          className="flex h-11 w-11 shrink-0 items-center sm:h-10 sm:w-10 pointer-coarse:h-11 pointer-coarse:w-11 justify-center rounded-full border border-[var(--color-navy-950)]/15 text-[var(--color-navy-900)] transition-colors hover:bg-[var(--color-cream-100)] aria-disabled:cursor-default aria-disabled:opacity-30 aria-disabled:hover:bg-transparent"
         >
           <Minus size={15} />
         </button>
         <span className="w-5 text-center text-sm font-semibold tabular-nums">{value}</span>
         <button
           type="button"
-          disabled={value >= max}
-          onClick={() => onChange(Math.min(max, value + 1))}
+          aria-disabled={value >= max}
+          onClick={() => value < max && onChange(value + 1)}
           aria-label={`Increase ${label}`}
-          className="flex h-11 w-11 shrink-0 items-center sm:h-10 sm:w-10 pointer-coarse:h-11 pointer-coarse:w-11 justify-center rounded-full border border-[var(--color-navy-950)]/15 text-[var(--color-navy-900)] transition-colors hover:bg-[var(--color-cream-100)] disabled:opacity-30"
+          className="flex h-11 w-11 shrink-0 items-center sm:h-10 sm:w-10 pointer-coarse:h-11 pointer-coarse:w-11 justify-center rounded-full border border-[var(--color-navy-950)]/15 text-[var(--color-navy-900)] transition-colors hover:bg-[var(--color-cream-100)] aria-disabled:cursor-default aria-disabled:opacity-30 aria-disabled:hover:bg-transparent"
         >
           <Plus size={15} />
         </button>
@@ -81,20 +83,26 @@ export function PassengerCabinField({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  function close() {
+    returnFocusToTrigger(ref.current, triggerRef.current); // Escape or "Done" pressed from inside
+    setOpen(false);
+  }
   const labelId = useId();
   const valueId = useId();
-  useClickOutside(ref, () => setOpen(false), open);
+  useClickOutside(ref, close, open);
   const align = usePopoverAlign(ref, open, 320);
   useScrollPopoverIntoView(ref, open);
 
   const total = passengers.adults + passengers.children + passengers.infants;
 
   return (
-    <div className="relative" ref={ref}>
+    <div className="relative" ref={ref} onBlur={closeOnFocusLeaving(() => setOpen(false))}>
       <label id={labelId} className="mb-1.5 block text-xs font-semibold tracking-wide text-[var(--color-navy-700)]">
         Travelers &amp; Cabin
       </label>
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="dialog"
@@ -185,7 +193,7 @@ export function PassengerCabinField({
 
             <button
               type="button"
-              onClick={() => setOpen(false)}
+              onClick={close}
               className="mt-4 min-h-11 w-full rounded-lg bg-[var(--color-navy-950)] py-3 text-sm font-semibold text-white hover:bg-[var(--color-gold-600)]"
             >
               Done

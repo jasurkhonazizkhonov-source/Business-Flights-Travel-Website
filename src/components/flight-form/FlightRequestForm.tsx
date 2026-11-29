@@ -34,7 +34,7 @@ import { getPhoneValidatorState, loadPhoneValidator, type PhoneErrorFor } from "
 import { PAST_MESSAGE, TOO_FAR_MESSAGE, clientDateWindow, dateProblem } from "@/lib/flight-date-window";
 import { useVisitorHint } from "@/hooks/useVisitorHint";
 import { useAdoptEarlyInputs } from "@/hooks/useAdoptEarlyInputs";
-import { adoptEarlyPhone } from "@/lib/early-input-phone";
+import { PHONE_NOT_KEPT_MESSAGE, adoptEarlyPhone } from "@/lib/early-input-phone";
 import { useDeviceAirport } from "@/hooks/useDeviceAirport";
 
 const TRIP_TYPE_LABELS: Record<(typeof TRIP_TYPES)[number], string> = {
@@ -52,6 +52,15 @@ function todayFloor() {
 }
 
 type FormErrors = Record<string, string>;
+
+// The optional fields inside the collapsed "Add preferences" section: an error on one of them has to open the section, or there is nothing to see.
+const PREFERENCE_KEYS = ["preferredAirline", "budget", "notes"];
+// Mirrors the server's limits (src/lib/validations/flight-request.ts). The text is never cut off while typing or pasting: the visitor is told, and decides what to remove.
+const AIRLINE_MAX = 120;
+const NOTES_MAX = 2000;
+const BUDGET_MAX = 1_000_000;
+const BUDGET_MESSAGE = "Enter an amount above 0 and no more than 1,000,000, or leave the budget empty.";
+const tooLongMessage = (max: number, length: number) => `Please keep this to ${max.toLocaleString("en-US")} characters or fewer (currently ${length.toLocaleString("en-US")}).`;
 
 const FLIGHT_EMAIL_BASE = "Please enter a valid email address so our travel specialist can contact you about your flight request.";
 const FLIGHT_PHONE_MESSAGES = {
@@ -104,7 +113,7 @@ export function FlightRequestForm({
     firstName: setFirstName,
     lastName: setLastName,
     email: setEmail,
-    phone: (v) => adoptEarlyPhone(v, setPhone),
+    phone: (v) => adoptEarlyPhone(v, setPhone, () => setErrors((prev) => ({ ...prev, phone: PHONE_NOT_KEPT_MESSAGE }))),
   });
   const [renderedAt] = useState(() => Date.now());
   // One key per mounted form, identical on every attempt of this submission —
@@ -118,6 +127,9 @@ export function FlightRequestForm({
   // retries inside that one call.
   const [submissionId] = useState(() => globalThis.crypto?.randomUUID?.());
   const [showMore, setShowMore] = useState(false);
+  // Set when the section is opened to show an error: it then appears at full height at once, because scrolling to a field inside a section that is still
+  // growing lands in the wrong place.
+  const [openAtOnce, setOpenAtOnce] = useState(false);
   const [originSource, setOriginSource] = useState<OriginSource>("none");
   // Set (in the event handler, so it is true the moment the visitor acts) as soon as the visitor types in the From field or chooses an airport for it.
   // From then on a location result - however late - is ignored.
@@ -129,6 +141,8 @@ export function FlightRequestForm({
   // time-out (callAction) can be much later, so the button must not be driven by it: it is released as soon as the outcome is known.
   const [busy, setBusy] = useState(false);
   const submittingRef = useRef(false);
+  // The field to move to after the next render of the errors (see showFirstError).
+  const pendingFocusRef = useRef<string | null>(null);
   // The phone validator is loaded on demand, not with the page (see handleSubmit and src/lib/phone-validator.ts).
   const waitingForPhoneRef = useRef(false);
   const skipPhoneFormatCheckRef = useRef(false);
@@ -270,6 +284,17 @@ export function FlightRequestForm({
     } else if (tripType === "ROUND_TRIP" && returnDate && dateProblem(returnDate, dateWindow) === "too_far") {
       e.returnDate = TOO_FAR_MESSAGE;
     }
+    // Mirrors the server's date-order rule: the calendar offers no earlier date for a later flight, but moving an EARLIER flight afterwards can leave one behind.
+    if (tripType === "MULTI_CITY") {
+      segments.forEach((s, i) => {
+        const previous = i > 0 ? segments[i - 1].departureDate : "";
+        const key = `segments.${i}.departureDate`;
+        if (previous && s.departureDate && s.departureDate < previous && !e[key]) e[key] = "This flight can't depart before the previous one.";
+      });
+    }
+    if (preferredAirline.length > AIRLINE_MAX) e.preferredAirline = tooLongMessage(AIRLINE_MAX, preferredAirline.length);
+    if (budget && !(Number(budget) > 0 && Number(budget) <= BUDGET_MAX)) e.budget = BUDGET_MESSAGE;
+    if (notes.length > NOTES_MAX) e.notes = tooLongMessage(NOTES_MAX, notes.length);
     if (!firstName.trim()) e.firstName = "First name is required";
     if (!lastName.trim()) e.lastName = "Last name is required";
     const emailMessage = validateEmailField(email);
@@ -282,6 +307,22 @@ export function FlightRequestForm({
     }
     return e;
   }
+
+  /** Takes the visitor to the first problem, opening "Add preferences" first when a problem is in there. Focus moves once the fields are on screen (effect below). */
+  function showFirstError(found: FormErrors) {
+    const keys = Object.keys(found);
+    if (!showMore && keys.some((key) => PREFERENCE_KEYS.includes(key))) {
+      setOpenAtOnce(true);
+      setShowMore(true);
+    }
+    pendingFocusRef.current = keys[0] ?? null;
+  }
+  useEffect(() => {
+    const key = pendingFocusRef.current;
+    if (!key) return;
+    pendingFocusRef.current = null;
+    focusFieldError(key);
+  }, [errors]);
 
   function handleSubmit(formEvent: React.FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
@@ -318,9 +359,8 @@ export function FlightRequestForm({
     }
     const clientErrors = validateClientSide(phoneErrorFor);
     if (Object.keys(clientErrors).length > 0) {
+      showFirstError(clientErrors);
       setErrors(clientErrors);
-      const firstKey = Object.keys(clientErrors)[0];
-      focusFieldError(firstKey);
       return;
     }
     setErrors({});
@@ -373,15 +413,10 @@ export function FlightRequestForm({
       if (res.ok) {
         setResult({ status: "success", summary: res.summary });
       } else {
+        // As in the client-validation branch above: a field error below the
+        // fold, or inside the closed preferences, must not be silently missed.
+        showFirstError(res.fieldErrors ?? {});
         setErrors(res.fieldErrors ?? {});
-        // The client-validation branch above scrolls to the first errored
-        // field; a server-side rejection (e.g. a check this form can't
-        // duplicate, like the honeypot or rate limit) needs the same
-        // treatment so a field error below the fold isn't silently missed.
-        const firstServerKey = Object.keys(res.fieldErrors ?? {})[0];
-        if (firstServerKey) {
-          focusFieldError(firstServerKey);
-        }
         setResult({ status: "error", message: res.error });
       }
     });
@@ -457,6 +492,12 @@ export function FlightRequestForm({
             <Plus size={14} /> Add another flight
           </button>
         )}
+        {/* A rule about the itinerary as a whole that only the server reported (the form's own checks name the flight). */}
+        {errors.segments && (
+          <div id="field-segments">
+            <FieldError>{errors.segments}</FieldError>
+          </div>
+        )}
       </div>
 
       {/* Return date + travelers/cabin */}
@@ -480,13 +521,24 @@ export function FlightRequestForm({
           onCabinClassChange={setCabinClass}
         />
       </div>
-      {errors.infants && <FieldError>{errors.infants}</FieldError>}
-      {errors.adults && <FieldError>{errors.adults}</FieldError>}
+      {errors.infants && (
+        <div id="field-infants">
+          <FieldError>{errors.infants}</FieldError>
+        </div>
+      )}
+      {errors.adults && (
+        <div id="field-adults">
+          <FieldError>{errors.adults}</FieldError>
+        </div>
+      )}
 
       {/* More options */}
       <button
         type="button"
-        onClick={() => setShowMore((v) => !v)}
+        onClick={() => {
+          setOpenAtOnce(false);
+          setShowMore((v) => !v);
+        }}
         className="mt-2 inline-flex min-h-11 items-center sm:min-h-8 pointer-coarse:min-h-11 text-xs font-semibold text-[var(--color-navy-700)] underline decoration-dotted underline-offset-4 hover:text-[var(--color-gold-600)]"
       >
         {showMore ? "Hide additional preferences" : "Add preferences (airline, budget, notes)"}
@@ -494,7 +546,7 @@ export function FlightRequestForm({
       <AnimatePresence>
         {showMore && (
           <m.div
-            initial={{ height: 0, opacity: 0 }}
+            initial={openAtOnce ? false : { height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
             transition={{ duration: 0.2 }}
@@ -532,7 +584,7 @@ export function FlightRequestForm({
                   })}
                 </div>
               </fieldset>
-              <div>
+              <div id="field-preferredAirline">
                 <label htmlFor="preferredAirline" className="mb-1.5 block text-xs font-semibold tracking-wide text-[var(--color-navy-700)]">
                   Preferred Airline (optional)
                 </label>
@@ -541,10 +593,16 @@ export function FlightRequestForm({
                   value={preferredAirline}
                   onChange={(e) => setPreferredAirline(e.target.value)}
                   placeholder="e.g. Emirates"
-                  className="w-full rounded-xl border border-[var(--color-navy-950)]/12 bg-white px-3.5 py-3 text-sm outline-none focus:border-[var(--color-navy-700)] focus:ring-2 focus:ring-[var(--color-gold-400)]/55"
+                  aria-invalid={errors.preferredAirline ? true : undefined}
+                  aria-describedby={errors.preferredAirline ? "preferredAirline-error" : undefined}
+                  className={cn(
+                    "w-full rounded-xl border bg-white px-3.5 py-3 text-sm outline-none focus:border-[var(--color-navy-700)] focus:ring-2 focus:ring-[var(--color-gold-400)]/55",
+                    errors.preferredAirline ? "border-red-500" : "border-[var(--color-navy-950)]/12",
+                  )}
                 />
+                {errors.preferredAirline && <FieldError id="preferredAirline-error">{errors.preferredAirline}</FieldError>}
               </div>
-              <div className="sm:col-span-2">
+              <div id="field-budget" className="sm:col-span-2">
                 <label htmlFor="budget"className="mb-1.5 block text-xs font-semibold tracking-wide text-[var(--color-navy-700)]">
                   Approximate Budget (optional)
                 </label>
@@ -569,11 +627,17 @@ export function FlightRequestForm({
                     value={budget}
                     onChange={(e) => setBudget(e.target.value)}
                     placeholder="e.g. 4000"
-                    className="min-w-0 flex-1 rounded-xl border border-[var(--color-navy-950)]/12 bg-white px-3.5 py-3 text-sm outline-none focus:border-[var(--color-navy-700)] focus:ring-2 focus:ring-[var(--color-gold-400)]/55"
+                    aria-invalid={errors.budget ? true : undefined}
+                    aria-describedby={errors.budget ? "budget-error" : undefined}
+                    className={cn(
+                      "min-w-0 flex-1 rounded-xl border bg-white px-3.5 py-3 text-sm outline-none focus:border-[var(--color-navy-700)] focus:ring-2 focus:ring-[var(--color-gold-400)]/55",
+                      errors.budget ? "border-red-500" : "border-[var(--color-navy-950)]/12",
+                    )}
                   />
                 </div>
+                {errors.budget && <FieldError id="budget-error">{errors.budget}</FieldError>}
               </div>
-              <div className="sm:col-span-3">
+              <div id="field-notes" className="sm:col-span-3">
                 <label htmlFor="notes" className="mb-1.5 block text-xs font-semibold tracking-wide text-[var(--color-navy-700)]">
                   Anything else we should know? (optional)
                 </label>
@@ -583,8 +647,14 @@ export function FlightRequestForm({
                   onChange={(e) => setNotes(e.target.value)}
                   rows={3}
                   placeholder="Seat preferences, connecting travelers, special requests…"
-                  className="w-full rounded-xl border border-[var(--color-navy-950)]/12 bg-white px-3.5 py-3 text-sm outline-none focus:border-[var(--color-navy-700)] focus:ring-2 focus:ring-[var(--color-gold-400)]/55"
+                  aria-invalid={errors.notes ? true : undefined}
+                  aria-describedby={errors.notes ? "notes-error" : undefined}
+                  className={cn(
+                    "w-full rounded-xl border bg-white px-3.5 py-3 text-sm outline-none focus:border-[var(--color-navy-700)] focus:ring-2 focus:ring-[var(--color-gold-400)]/55",
+                    errors.notes ? "border-red-500" : "border-[var(--color-navy-950)]/12",
+                  )}
                 />
+                {errors.notes && <FieldError id="notes-error">{errors.notes}</FieldError>}
               </div>
             </div>
           </m.div>
@@ -606,6 +676,7 @@ export function FlightRequestForm({
             </label>
             <input
               id="firstName"
+              data-early-input
               value={firstName}
               onChange={(e) => setFirstName(e.target.value)}
               autoComplete="given-name"
@@ -624,6 +695,7 @@ export function FlightRequestForm({
             </label>
             <input
               id="lastName"
+              data-early-input
               value={lastName}
               onChange={(e) => setLastName(e.target.value)}
               autoComplete="family-name"
@@ -642,6 +714,7 @@ export function FlightRequestForm({
             </label>
             <input
               id="email"
+              data-early-input
               type="email"
               value={email}
               onChange={(e) => {

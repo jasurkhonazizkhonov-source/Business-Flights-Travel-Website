@@ -70,6 +70,8 @@ services:
       # Content-Security-Policy script mode: empty or "strict" = a per-response nonce, no 'unsafe-inline' for scripts (the default). "compat" = the previous
       # 'unsafe-inline' policy, a RUN-TIME kill switch (restart the container) if something at the edge rewrites scripts and breaks hydration. docs/CSP_HARDENING.md.
       CSP_SCRIPT_MODE: ${CSP_SCRIPT_MODE:-}
+      # The seasonal and holiday decoration: empty = on, "off" = no decoration and no footer control (a restart, no rebuild). docs/SEASONAL_EFFECTS.md.
+      SEASONAL_EFFECTS: ${SEASONAL_EFFECTS:-}
       # --- notification email (Gmail SMTP, one sender address, app password) ---
       GMAIL_SENDER_EMAIL: ${GMAIL_SENDER_EMAIL:?Set GMAIL_SENDER_EMAIL in .env}
       GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD:?Set GMAIL_APP_PASSWORD in .env}

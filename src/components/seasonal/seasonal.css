@@ -1,0 +1,154 @@
+/* The seasonal decoration (src/components/seasonal/SeasonalLayer.tsx). Loaded only together with that component, after the page is idle.
+
+   It lives in two narrow strips at the left and right edges of the window, OUTSIDE the content column (max-width 80rem plus the page's own side padding), and
+   each strip clips what is inside it: a piece cannot drift over text, a form or a button. Nothing in it can be clicked or focused. Only transform and opacity
+   are animated (the browser moves these without laying out or repainting the page). It sits under the header, every pop-up, the call button and the cookie notice. */
+
+.bft-season {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  overflow: hidden;
+  contain: strict;
+  animation: bft-season-appear 2s ease-out both;
+}
+.bft-season--leaving {
+  animation: bft-season-leave 1.5s ease-in forwards;
+}
+
+/* Strip width = the page's side padding at this width, less a few pixels; from 1024 px also the empty margin beside the 80rem column. */
+.bft-season__edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 14px;
+  overflow: hidden;
+}
+.bft-season__edge--left {
+  left: 0;
+}
+.bft-season__edge--right {
+  right: 0;
+}
+@media (min-width: 640px) {
+  .bft-season__edge {
+    width: 20px;
+  }
+}
+@media (min-width: 1024px) {
+  .bft-season__edge {
+    width: calc(max(0px, (100% - 80rem) / 2) + 28px);
+  }
+}
+
+.bft-season__item {
+  --size: var(--size-small);
+  position: absolute;
+  left: calc(var(--x) * (100% - var(--size)));
+  width: var(--size);
+  height: var(--size);
+  opacity: 0.75;
+}
+.bft-season__item > span,
+.bft-season__item svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* Phones and small tablets: smaller pieces, and only two to a side. */
+@media (min-width: 640px) {
+  .bft-season__item {
+    --size: var(--size-wide);
+  }
+}
+@media (max-width: 1023.98px) {
+  .bft-season__item:nth-child(n + 3) {
+    display: none;
+  }
+}
+
+.bft-season__item[data-motion="fall"] {
+  top: -32px;
+  animation: bft-season-fall var(--duration) linear var(--delay) infinite;
+}
+.bft-season__item[data-motion="rise"] {
+  top: 100%;
+  animation: bft-season-rise var(--duration) linear var(--delay) infinite;
+}
+.bft-season__item[data-motion="twinkle"] {
+  top: var(--y);
+  animation: bft-season-twinkle var(--twinkle) ease-in-out var(--delay) infinite;
+}
+/* The side-to-side drift and gentle turning, on top of the movement above. */
+.bft-season__item[data-motion="fall"] > span,
+.bft-season__item[data-motion="rise"] > span {
+  animation: bft-season-sway var(--sway-duration) ease-in-out var(--delay) infinite alternate;
+}
+
+@keyframes bft-season-appear {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes bft-season-leave {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes bft-season-fall {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(0, calc(100vh + 64px), 0);
+  }
+}
+@keyframes bft-season-rise {
+  0% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.7;
+  }
+  80% {
+    opacity: 0.5;
+  }
+  100% {
+    transform: translate3d(0, calc(-100vh - 32px), 0);
+    opacity: 0;
+  }
+}
+@keyframes bft-season-twinkle {
+  0%,
+  100% {
+    transform: scale(0.6);
+    opacity: 0.1;
+  }
+  50% {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+}
+@keyframes bft-season-sway {
+  from {
+    transform: translateX(calc(var(--sway) * -1)) rotate(-24deg);
+  }
+  to {
+    transform: translateX(var(--sway)) rotate(32deg);
+  }
+}
+
+/* Reduced motion: nothing at all (the component also stops rendering; this covers the moment before it does). Also never on paper or in forced colours. */
+@media (prefers-reduced-motion: reduce), print, (forced-colors: active) {
+  .bft-season {
+    display: none !important;
+  }
+}

@@ -74,8 +74,13 @@ export function resolveCrmApiConfig(env: Env, target: CrmApiTarget): CrmApiConfi
   // newsletter sign-up. In production a missing or too short secret is a configuration problem: nothing is sent unsigned, and the visitor gets the generic
   // failure with the form kept. Outside production a secret that cannot be used is a warning and the request goes unsigned.
   const production = env.NODE_ENV === "production";
-  if (rawSecret && rawSecret.length >= MIN_SECRET_LENGTH) ingestSecret = rawSecret;
-  else if (production) {
+  if (rawSecret && rawSecret.length >= MIN_SECRET_LENGTH) {
+    // The same refusals as deploy/preflight.sh, so a server started without it (or with a copied example file) cannot sign with a value anyone can read in the repository, or
+    // reuse the bearer key as the signing key (one leaked value would then give both). The value itself is never named.
+    if (production && /[\s<>]/.test(rawSecret)) problems.push("LEAD_INGEST_SECRET contains a space or < >, so it looks like the example placeholder rather than a random value");
+    else if (production && rawSecret === env.CRM_API_KEY?.trim()) problems.push("LEAD_INGEST_SECRET must not be the same value as CRM_API_KEY");
+    else ingestSecret = rawSecret;
+  } else if (production) {
     problems.push(rawSecret ? `LEAD_INGEST_SECRET must be at least ${MIN_SECRET_LENGTH} characters` : "LEAD_INGEST_SECRET is not set (every request to the CRM must be signed)");
   } else if (rawSecret) warnings.push(`LEAD_INGEST_SECRET is shorter than ${MIN_SECRET_LENGTH} characters, so requests are not signed`);
   // The signature binds the company. The public calls already carry it; the flight call's company is fixed by the CRM's credential, so signing it needs

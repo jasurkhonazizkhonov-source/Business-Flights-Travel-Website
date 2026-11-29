@@ -306,9 +306,11 @@ test.describe("Brand and SEO assets", () => {
     expect(response?.headers()["content-type"]).toContain("image/png");
   });
 
-  test("web manifest is valid JSON with the correct brand name", async ({ page }) => {
-    const response = await page.goto("/manifest.webmanifest");
-    const body = await response?.json();
+  test("web manifest is valid JSON with the correct brand name", async ({ request }) => {
+    // Requested, not navigated to: Firefox downloads a manifest instead of displaying it.
+    const response = await request.get("/manifest.webmanifest");
+    expect(response.headers()["content-type"]).toContain("application/manifest+json");
+    const body = await response.json();
     expect(body.name).toBe("Business Flights Travel");
     expect(body.icons.length).toBeGreaterThan(0);
   });

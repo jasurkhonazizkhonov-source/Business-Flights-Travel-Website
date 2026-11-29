@@ -12,6 +12,9 @@ const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  // A page of this site shares its browsing context group with no other origin: a window that opened it (or that it opens) gets no handle to it. Nothing here uses cross-origin popups
+  // (links to other sites already carry rel="noopener"). Cross-Origin-Resource-Policy is deliberately NOT sent: the site's images are also loaded by e-mail clients and link previews.
+  { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
   {
     key: "Permissions-Policy",
     value: "camera=(), microphone=(), geolocation=(self), payment=(), usb=(), interest-cohort=()",
@@ -31,6 +34,13 @@ const securityHeaders = [
 // stray lockfile happens to sit above the project.
 const standalone = process.env.NEXT_OUTPUT === "standalone";
 
+// The query strings of every remote image in the source (src/data, the page heroes).
+const UNSPLASH_QUERIES = [
+  "?q=80&w=1400&auto=format&fit=crop",
+  "?q=80&w=1600&auto=format&fit=crop",
+  "?q=80&w=2400&auto=format&fit=crop",
+];
+
 const nextConfig: NextConfig = {
   ...(standalone ? { output: "standalone" as const, outputFileTracingRoot: process.cwd() } : {}),
   // Do not advertise the framework in an `X-Powered-By: Next.js` response header: it tells scanners which stack (and advisories) apply.
@@ -46,7 +56,13 @@ const nextConfig: NextConfig = {
     // Editorial/destination imagery is sourced from Unsplash as placeholders
     // during development — swap for licensed/company-owned photography via
     // the `heroImage` fields in src/data/destinations.ts and src/data/blog-posts.ts.
-    remotePatterns: [{ protocol: "https", hostname: "images.unsplash.com" }],
+    // Only the exact shapes the site uses: a /photo-... path with one of these query strings. Any other path or query on that host is refused (400) without being fetched, so a
+    // visitor cannot make this server download and transform arbitrary variants. tests/image-optimizer.spec.ts fails if a new image in the source does not match.
+    remotePatterns: UNSPLASH_QUERIES.map((search) => ({ protocol: "https" as const, hostname: "images.unsplash.com", pathname: "/photo-*", search })),
+    // A redirect from the image host would be followed without checking remotePatterns again; the images in use answer directly.
+    maximumRedirects: 0,
+    // Unset, the optimised-image cache may grow to HALF of the free disk (it is written inside the container, on a disk the CRM database also lives on).
+    maximumDiskCacheSize: 500_000_000,
     // Next 16 only serves qualities on this allowlist (anything else is coerced to the nearest entry; the raw endpoint answers 400). 75 is the
     // default every image uses. 55 is for the decorative hero photos that are shown dimmed (opacity 45-60% under a navy scrim, alt=""): at that
     // visibility the extra bytes of quality 75 cannot be seen, and the hero is the Largest Contentful Paint element on those pages, so on a slow

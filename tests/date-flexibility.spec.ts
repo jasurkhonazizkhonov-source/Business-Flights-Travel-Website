@@ -7,6 +7,8 @@ import AxeBuilder from "@axe-core/playwright";
 // ---- the form ----------------------------------------------------------------------------------------------------------------------------------------------
 async function openPreferences(page: Page) {
   await page.goto("/flights");
+  // The cookie notice arrives shortly after the page and covers this part of a 720 px high window: answer it first, or a click can land on it as it appears.
+  await page.getByRole("button", { name: /Reject Non-Essential/i }).click({ timeout: 15_000 });
   await page.locator(".PhoneInput").first().waitFor({ timeout: 30_000 }); // hydrated
   const form = page.locator("form:has(#phone)");
   await form.getByRole("button", { name: /Add preferences/ }).click();

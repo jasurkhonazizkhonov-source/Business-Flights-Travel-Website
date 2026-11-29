@@ -38,11 +38,14 @@ type AirportTuple = [
 
 import type { AirportOption } from "@/lib/validations/flight-request";
 import { nearestHub, type HubRow } from "@/lib/airport-suggestion";
+import { foldForSearch } from "@/lib/search-fold";
 export type { AirportOption };
 
 type AirportIndex = {
   all: AirportTuple[];
   byIata: Map<string, AirportTuple>;
+  /** City and airport name of `all[i]` as search compares them (src/lib/search-fold.ts). Built on the first search: nothing else needs them. */
+  folded?: Array<{ city: string; name: string }>;
 };
 
 let indexPromise: Promise<AirportIndex> | null = null;
@@ -80,31 +83,31 @@ function toOption(row: AirportTuple): AirportOption {
 export async function searchAirports(query: string, limit = 8): Promise<AirportOption[]> {
   const trimmed = query.trim();
   if (trimmed.length < 2) return [];
-  const { all, byIata } = await loadIndex();
+  const index = await loadIndex();
+  const { all, byIata } = index;
+  const folded = (index.folded ??= all.map((row) => ({ city: foldForSearch(row[2]), name: foldForSearch(row[1]) })));
   const qUpper = trimmed.toUpperCase();
-  const qLower = trimmed.toLowerCase();
+  // Accents are ignored on both sides: "sao paulo" and "são paulo" both find São Paulo.
+  const needle = foldForSearch(trimmed);
 
   const exact = byIata.get(qUpper);
   const candidateCap = limit * 6;
-  const candidates: AirportTuple[] = [];
-  for (const row of all) {
+  const candidates: Array<{ row: AirportTuple; starts: number }> = [];
+  for (let i = 0; i < all.length; i++) {
+    const row = all[i];
     if (row === exact) continue;
     if (candidates.length >= candidateCap) break;
-    if (row[0].startsWith(qUpper) || row[2].toLowerCase().includes(qLower) || row[1].toLowerCase().includes(qLower)) {
-      candidates.push(row);
+    if (row[0].startsWith(qUpper) || folded[i].city.includes(needle) || folded[i].name.includes(needle)) {
+      candidates.push({ row, starts: folded[i].city.startsWith(needle) ? 0 : 1 });
     }
   }
 
-  candidates.sort((a, b) => {
-    // Prefer a city that starts with the query over one that merely
-    // contains it ("San" -> San Francisco before Ansan), then alphabetical.
-    const aStarts = a[2].toLowerCase().startsWith(qLower) ? 0 : 1;
-    const bStarts = b[2].toLowerCase().startsWith(qLower) ? 0 : 1;
-    if (aStarts !== bStarts) return aStarts - bStarts;
-    return a[2].localeCompare(b[2]);
-  });
+  // Prefer a city that starts with the query over one that merely
+  // contains it ("San" -> San Francisco before Ansan), then alphabetical.
+  candidates.sort((a, b) => a.starts - b.starts || a.row[2].localeCompare(b.row[2]));
 
-  const ranked = exact ? [exact, ...candidates] : candidates;
+  const matches = candidates.map((c) => c.row);
+  const ranked = exact ? [exact, ...matches] : matches;
   return ranked.slice(0, limit).map(toOption);
 }
 

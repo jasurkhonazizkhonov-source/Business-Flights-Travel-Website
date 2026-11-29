@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { checkEmail, emailProblemMessage } from "@/lib/email-validation";
+import { singleLine } from "@/lib/single-line";
 import { CONTACT_SUBJECT_VALUES, CONTACT_SUBJECT_OPTIONS, type ContactSubject } from "./contact-options";
 
 // Values match the subjects the CRM's POST /api/public/contact-inquiry
@@ -15,8 +16,8 @@ import { CONTACT_SUBJECT_VALUES, CONTACT_SUBJECT_OPTIONS, type ContactSubject } 
 export { CONTACT_SUBJECT_VALUES, CONTACT_SUBJECT_OPTIONS, type ContactSubject };
 
 export const contactMessageSchema = z.object({
-  firstName: z.string().trim().min(1, "First name is required").max(80),
-  lastName: z.string().trim().min(1, "Last name is required").max(80),
+  firstName: z.string().overwrite(singleLine).trim().min(1, "First name is required").max(80),
+  lastName: z.string().overwrite(singleLine).trim().min(1, "Last name is required").max(80),
   email: z
     .string()
     .trim()

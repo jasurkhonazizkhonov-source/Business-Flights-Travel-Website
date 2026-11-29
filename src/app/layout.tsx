@@ -8,6 +8,8 @@ import { headers } from "next/headers";
 import { MotionProvider } from "@/components/MotionProvider";
 import { EARLY_INPUT_CAPTURE_SCRIPT } from "@/lib/early-input-capture";
 import { Toaster } from "@/components/Toaster";
+import { SeasonalEffects } from "@/components/seasonal/SeasonalEffects";
+import { seasonalEffectsEnabled } from "@/lib/seasonal/enabled";
 import { getNavMenuRegions } from "@/data/destinations";
 import {
   SITE_DESCRIPTION,
@@ -193,6 +195,8 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
           <DeferredCookieConsent />
         </MotionProvider>
         <Toaster />
+        {/* Decoration only, after everything else: loads when the page is idle (src/components/seasonal, docs/SEASONAL_EFFECTS.md). */}
+        {seasonalEffectsEnabled() && <SeasonalEffects />}
       </body>
     </html>
   );

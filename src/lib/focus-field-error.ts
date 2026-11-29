@@ -10,10 +10,12 @@ export function focusFieldError(key: string): void {
   const wrapper = document.getElementById(`field-${key}`);
   if (!wrapper) return;
   wrapper.scrollIntoView({ behavior: "smooth", block: "center" });
-  // Inputs, selects and textareas first (a label row may carry a control that comes earlier in the document than the input but is not what needs
-  // fixing). Fields made only of a button (the date pickers) fall back to it.
+  // The control marked invalid first (the budget row starts with the currency list); then inputs, selects and textareas (a label row may carry a control
+  // that comes earlier in the document than the input but is not what needs fixing). Fields made only of a button (the date pickers) fall back to it.
   const control = wrapper.matches("input, select, textarea, button")
     ? wrapper
-    : (wrapper.querySelector<HTMLElement>("input:not([type=hidden]), select, textarea") ?? wrapper.querySelector<HTMLElement>("button"));
+    : (wrapper.querySelector<HTMLElement>(":is(input, select, textarea)[aria-invalid=true]") ??
+      wrapper.querySelector<HTMLElement>("input:not([type=hidden]), select, textarea") ??
+      wrapper.querySelector<HTMLElement>("button"));
   control?.focus({ preventScroll: true });
 }

@@ -5,6 +5,8 @@ import { PaymentIcons } from "@/components/brand/PaymentIcons";
 import { AirlineStrip } from "@/components/layout/AirlineStrip";
 import { NewsletterForm } from "@/components/newsletter/NewsletterForm";
 import { CookieSettingsLink } from "@/components/consent/CookieSettingsLink";
+import { SeasonalEffectsToggle } from "@/components/seasonal/SeasonalEffectsToggle";
+import { seasonalEffectsEnabled } from "@/lib/seasonal/enabled";
 import { destinationPath, getFeaturedDestinations } from "@/data/destinations";
 import {
   COMPANY_ADDRESS,
@@ -174,6 +176,7 @@ export function Footer() {
               </Link>
             ))}
             <CookieSettingsLink className="py-2.5 hover:text-[var(--color-cream-100)]/90" />
+            {seasonalEffectsEnabled() && <SeasonalEffectsToggle className="py-2.5 hover:text-[var(--color-cream-100)]/90" />}
           </nav>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <p>© {new Date().getFullYear()} Business Flights Travel. All rights reserved.</p>

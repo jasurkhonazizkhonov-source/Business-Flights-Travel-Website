@@ -154,6 +154,37 @@ test.describe("the forms against a configured website and a stand-in CRM (produc
     }
   });
 
+  test("flight request, direct calls: every leg's airports are checked against the site's list; spoofed names never matter; an unknown code on a late leg, a seventh leg or a malformed airport is refused before the CRM", async () => {
+    const codes = ["JFK", "LHR", "CDG", "DXB", "SIN", "SYD", "HND"];
+    const spoof = (iata: unknown) => ({ iata, city: "Click https://example.invalid/confirm", name: "URGENT confirm payment", country: "Spoofland" });
+    const legs = (n: number, over: (i: number) => Record<string, unknown> = () => ({})) =>
+      Array.from({ length: n }, (_, i) => ({ from: spoof(codes[i]), to: spoof(codes[(i + 1) % codes.length]), departureDate: futureDate(30 + i), ...over(i) }));
+    const multi = (segments: unknown[]) => flightInput({ tripType: "MULTI_CITY", returnDate: undefined, segments });
+
+    const ok = await call("submitFlightRequest", [multi(legs(6))]);
+    expect(ok).toMatch(/"ok":true/);
+    expect(ok).not.toMatch(/example\.invalid|URGENT|Spoofland/);
+    expect(crm.requests).toHaveLength(1);
+    expect(JSON.stringify(crm.requests[0].json)).not.toMatch(/example\.invalid|URGENT|Spoofland/);
+    expect((crm.requests[0].json as { segments: unknown[] }).segments).toHaveLength(6);
+
+    const bad: Array<[string, unknown[]]> = [
+      ["unknown code on leg 4", legs(6, (i) => (i === 3 ? { to: spoof("QQQ") } : {}))],
+      ["unknown code on leg 6 only", legs(6, (i) => (i === 5 ? { from: spoof("QQQ") } : {}))],
+      ["seven legs", legs(7)],
+      ["not three letters", legs(3, (i) => (i === 2 ? { to: spoof("QQ1") } : {}))],
+      ["airport is a string", legs(3, (i) => (i === 1 ? { to: "LHR" } : {}))],
+      ["airport without a name", legs(3, (i) => (i === 1 ? { to: { iata: "LHR", city: "London", country: "United Kingdom" } } : {}))],
+      ["code is a number", legs(2, (i) => (i === 1 ? { to: spoof(123) } : {}))],
+    ];
+    for (const [label, segments] of bad) {
+      crm.reset();
+      const text = await call("submitFlightRequest", [multi(segments)]);
+      expect(text, label).toMatch(/"ok":false/);
+      expect(crm.requests, `${label} must not reach the CRM`).toHaveLength(0);
+    }
+  });
+
   test("flight request: the visitor's IP and location reach the CRM ONLY as a signed context built from Cloudflare's headers, never from the forged ones", async () => {
     const headers = visitor({ "CF-Connecting-IP": "203.0.113.55" });
     await call("submitFlightRequest", [flightInput()], headers);
@@ -507,6 +538,10 @@ test.describe("the forms against a configured website and a stand-in CRM (produc
     expect(crm.requests[0].path).toBe("/api/public/subscribe");
     expect(crm.requests[0].json).toEqual({ companyId: COMPANY, email: "news@example.org", source: "website" });
     expect(crm.requests[0].headers.authorization).toBeUndefined();
+    // The signed visitor context carries the IP (for the CRM's per-visitor limit) and nothing about where the visitor is, although the edge supplied it.
+    const context = JSON.parse(Buffer.from(String(crm.requests[0].headers["x-ct-visitor-context"]), "base64url").toString("utf8")) as Record<string, unknown>;
+    expect(Object.keys(context).sort()).toEqual(["ip", "nonce", "ts", "v"]);
+    expect(context.ip).toMatch(/^198\.51\.100\.\d+$/);
     crm.reset();
     // A filled honeypot is discarded SILENTLY on the server: the bot gets exactly the reply a real success gets, and nothing reaches the CRM -
     // including when the bot also typed a junk address (a validation error there would tell it apart from success).

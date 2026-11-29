@@ -85,6 +85,18 @@ test.describe("configuration (src/lib/crm-api/config.ts)", () => {
         const good = resolveCrmApiConfig({ ...base, LEAD_INGEST_SECRET: INGEST }, target);
         expect(good).toMatchObject({ ok: true, config: { ingestSecret: INGEST, companyId: "cabc" }, warnings: [] });
       });
+      test(`${target}: the example placeholder, a value with a space, and the API key reused as the signing secret are refused, without naming the value`, () => {
+        for (const placeholder of ["<same-value-as-the-CRMs-LEAD_INGEST_SECRET>", "sentinel secret with spaces 0123456789 abcdef"]) {
+          const out = resolveCrmApiConfig({ ...base, LEAD_INGEST_SECRET: placeholder }, target);
+          expect(out.ok).toBe(false);
+          expect(JSON.stringify(out)).toMatch(/looks like the example placeholder/);
+          expect(JSON.stringify(out)).not.toContain(placeholder);
+        }
+        const reused = resolveCrmApiConfig({ ...base, LEAD_INGEST_SECRET: KEY }, target);
+        expect(reused).toEqual({ ok: false, problems: ["LEAD_INGEST_SECRET must not be the same value as CRM_API_KEY"] });
+        // outside production the same values stay usable for local work against a stand-in
+        expect(resolveCrmApiConfig({ ...base, NODE_ENV: "development", LEAD_INGEST_SECRET: KEY }, target).ok).toBe(true);
+      });
     }
   });
 

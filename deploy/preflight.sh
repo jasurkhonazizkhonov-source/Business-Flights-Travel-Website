@@ -33,6 +33,11 @@ ok "LEAD_INGEST_SECRET is set (every request to the CRM is signed, signing v2; v
 edge_proof="$(env_value EDGE_PROOF_SECRET)"
 if [ -n "${edge_proof}" ]; then
   [ "$(printf '%s' "${edge_proof}" | wc -c)" -ge 24 ] || die "EDGE_PROOF_SECRET is set but shorter than 24 characters (the application would believe no visitor IP or location at all)"
+  case "${edge_proof}" in
+    *[[:space:]]*|*'<'*|*'>'*) die "EDGE_PROOF_SECRET contains a space or looks like a placeholder: set a real random value (the application would believe no visitor IP or location at all)" ;;
+  esac
+  # Its own value: the proof is copied into a Cloudflare rule, so reusing a signing or API key there would hand that key to everyone who can read the rule.
+  if [ "${edge_proof}" = "$(env_value LEAD_INGEST_SECRET)" ] || [ "${edge_proof}" = "$(env_value CRM_API_KEY)" ]; then die "EDGE_PROOF_SECRET must not be the same value as LEAD_INGEST_SECRET or CRM_API_KEY"; fi
   ok "EDGE_PROOF_SECRET is set (Cloudflare headers are believed only on requests that carry it; make sure the Cloudflare request-header rule is in place)"
 fi
 edge_mode="$(env_value EDGE_PROOF_MODE)"

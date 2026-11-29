@@ -2,6 +2,7 @@ import { z } from "zod";
 import { TRIP_TYPES, CABIN_CLASSES, BUDGET_CURRENCIES, DATE_FLEXIBILITY_DAYS } from "./flight-request-options";
 import { checkEmail, emailProblemMessage } from "@/lib/email-validation";
 import { PAST_MESSAGE, TOO_FAR_MESSAGE, dateProblem, parseIsoDate, serverDateWindow } from "@/lib/flight-date-window";
+import { singleLine } from "@/lib/single-line";
 
 // Shared between the client form (react-hook-free controlled state, see
 // components/flight-form/FlightRequestForm.tsx) and the server action
@@ -83,15 +84,15 @@ export function createFlightRequestSchema(now: () => Date = () => new Date()) {
       // LEGACY: what a form bundle from before the four choices sends (a checkbox). The current form never sends it; it is only read when
       // dateFlexibilityDays is absent. Not a second control: nothing in the UI sets it.
       flexibleDates: z.boolean().optional(),
-      preferredAirline: z.string().max(120).optional().or(z.literal("")),
+      preferredAirline: z.string().overwrite(singleLine).max(120).optional().or(z.literal("")),
       budget: z.number().positive().max(1_000_000).optional(),
       // The currency the customer chose for `budget` — never converted. Optional
       // so an older cached client (whose label said USD) still validates.
       budgetCurrency: z.enum(BUDGET_CURRENCIES).optional(),
       notes: z.string().max(2000).optional().or(z.literal("")),
 
-      firstName: z.string().trim().min(1, "First name is required").max(80),
-      lastName: z.string().trim().min(1, "Last name is required").max(80),
+      firstName: z.string().overwrite(singleLine).trim().min(1, "First name is required").max(80),
+      lastName: z.string().overwrite(singleLine).trim().min(1, "Last name is required").max(80),
       // The shared syntax rules (src/lib/email-validation.ts), with a specific hint. Syntax only: nothing here (or anywhere on this site)
       // proves the mailbox exists or belongs to the visitor.
       email: z

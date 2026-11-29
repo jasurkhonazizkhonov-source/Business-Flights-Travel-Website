@@ -47,6 +47,19 @@ test.describe("hostile and malformed requests (standalone server)", () => {
   // Text that would reveal how the server is built or where it runs. (Not a bare "stack" or a drive letter: React's flight payload contains "3f:\".)
   const LEAKS = /(\n\s+at [\w$.<>]+ \(|node_modules[\\/]|[A-Z]:\\(?:Users|Claude|Program)|\/(?:home|root|usr|app)\/[\w.-]+\/|ENOENT|ECONN|Invalid Server Actions request|DATABASE_URL|CRM_API_KEY|LEAD_INGEST_SECRET)/;
 
+  test("a request that says it is a prefetch gets the same security policy and the same method rule", async () => {
+    for (const headers of [{ purpose: "prefetch" }, { "sec-purpose": "prefetch;prerender", purpose: "prefetch" }, { "next-router-prefetch": "1" }] as Record<string, string>[]) {
+      for (const path of ["/", "/flights", "/contact"]) {
+        const page = await raw("GET", path, headers);
+        const label = `${path} ${JSON.stringify(headers)}`;
+        expect(page.status, label).toBe(200);
+        expect(String(page.headers["content-security-policy"] ?? ""), label).toMatch(/script-src 'self' 'nonce-[A-Za-z0-9+/=]+'/);
+        expect(String(page.headers["cache-control"]), label).toContain("private");
+      }
+      expect((await raw("PUT", "/", headers)).status, JSON.stringify(headers)).toBe(405);
+    }
+  });
+
   test("the image optimiser fetches only from the allow-listed host and only the allowed widths and qualities (no SSRF)", async () => {
     const refused = [
       "url=https%3A%2F%2Fevil.example%2Fa.png&w=640&q=75",

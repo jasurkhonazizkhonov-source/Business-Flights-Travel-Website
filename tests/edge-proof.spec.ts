@@ -188,6 +188,13 @@ test.describe("edge proof state, observe versus enforce, and what is counted", (
     withEnv({ TRUSTED_PROXY: "cloudflare", EDGE_PROOF_SECRET: "x".repeat(MIN_EDGE_PROOF_SECRET_LENGTH - 1) }, () => {
       expect(edgeProofState(forged({ [EDGE_PROOF_HEADER]: "x".repeat(MIN_EDGE_PROOF_SECRET_LENGTH - 1) }))).toBe("invalid");
     });
+    // A copied example value is public: even a request that sends exactly it proves nothing.
+    for (const placeholder of ["<the-same-value-as-in-the-Cloudflare-rule>", "a long enough value with spaces in it"]) {
+      withEnv({ TRUSTED_PROXY: "cloudflare", EDGE_PROOF_SECRET: placeholder }, () => {
+        expect(edgeProofState(forged({ [EDGE_PROOF_HEADER]: placeholder })), placeholder).toBe("invalid");
+        expect(edgeProofState(forged()), placeholder).toBe("invalid");
+      });
+    }
   });
 
   test("the mode: enforce unless it says observe (anything else, including a typo, is the safe direction)", () => {

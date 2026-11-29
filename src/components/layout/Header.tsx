@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { AnimatePresence, m } from "framer-motion";
 import { Menu, X, ChevronDown } from "lucide-react";
@@ -10,12 +10,15 @@ import { DestinationsMegaMenu } from "@/components/layout/DestinationsMegaMenu";
 import type { NavMenuRegion } from "@/data/destinations";
 import { NAV_LINKS, PRIMARY_CTA_LABEL } from "@/lib/constants";
 import { cn } from "@/lib/cn";
+import { closeOnFocusLeaving, returnFocusToTrigger } from "@/lib/popover-focus";
 
 export function Header({ navMenuRegions }: { navMenuRegions: NavMenuRegion[] }) {
   const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [mobileDestOpen, setMobileDestOpen] = useState(false);
   const pathname = usePathname();
+  const headerRef = useRef<HTMLElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
 
   // Closing the mobile menu on navigation is "adjusting state when a prop
   // changes" — done during render (React's recommended alternative to an
@@ -52,7 +55,9 @@ export function Header({ navMenuRegions }: { navMenuRegions: NavMenuRegion[] }) 
   useEffect(() => {
     if (!mobileOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMobileOpen(false);
+      if (e.key !== "Escape") return;
+      returnFocusToTrigger(headerRef.current, menuButtonRef.current); // focus on a menu link would otherwise be dropped with the panel
+      setMobileOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -60,6 +65,9 @@ export function Header({ navMenuRegions }: { navMenuRegions: NavMenuRegion[] }) 
 
   return (
     <header
+      ref={headerRef}
+      // Focus moving on to the page closes the open mobile panel, which would otherwise stay over what has focus.
+      onBlur={closeOnFocusLeaving(() => setMobileOpen(false))}
       className={cn(
         "sticky top-0 z-50 w-full transition-colors duration-300",
         scrolled || mobileOpen ? "bg-[var(--color-cream-50)]/95 shadow-[0_1px_0_rgba(10,26,48,0.08)] backdrop-blur" : "bg-transparent",
@@ -106,6 +114,7 @@ export function Header({ navMenuRegions }: { navMenuRegions: NavMenuRegion[] }) 
         </div>
 
         <button
+          ref={menuButtonRef}
           type="button"
           className="-mr-2.5 inline-flex items-center justify-center rounded-md p-2.5 text-[var(--color-navy-950)] lg:hidden"
           aria-label={mobileOpen ? "Close menu" : "Open menu"}

@@ -58,3 +58,7 @@ jobs:
           npx playwright test --project="Desktop Chrome" --workers=2
           tests/date-flexibility-logic.spec.ts tests/rate-limit-hardening.spec.ts tests/rate-limit-client.spec.ts tests/email-validation.spec.ts tests/phone-validation.spec.ts
           tests/flight-date-window.spec.ts tests/airport-suggestion.spec.ts tests/contact-visitor-context.spec.ts tests/submission-ip.spec.ts
+      - name: Pure tests that live in the Infrastructure project
+        run: >
+          npx playwright test --project=Infrastructure --no-deps --workers=1
+          tests/canonical-segments.spec.ts tests/input-normalization.spec.ts tests/seasonal-calendar.spec.ts

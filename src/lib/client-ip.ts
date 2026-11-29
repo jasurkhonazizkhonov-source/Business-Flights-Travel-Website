@@ -148,6 +148,8 @@ export function edgeProofState(headerList: Headers): EdgeProofState {
   const secret = edgeProofSecret();
   if (secret === undefined) return enforcementAskedFor() ? "invalid" : "off";
   if (secret.length < MIN_EDGE_PROOF_SECRET_LENGTH) return "invalid";
+  // A value with a space or < > is a copied example, not a secret: it is public (it is in the repository), so anyone could send it. Nothing can be valid then (fail closed).
+  if (/[\s<>]/.test(secret)) return "invalid";
   const presented = headerList.get(EDGE_PROOF_HEADER);
   if (!presented) return "missing";
   const a = createHash("sha256").update(presented).digest();
