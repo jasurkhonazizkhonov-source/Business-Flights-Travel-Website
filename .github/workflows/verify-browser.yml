@@ -1,0 +1,91 @@
+# Browser and full infrastructure tests against the production build, beside verify.yml. Like it: only builds and tests, uses no secret, and never deploys.
+# Runs on pull requests and by hand (GitHub offers the "Run workflow" button only once this file is on the default branch).
+#
+# Windows runners: the browser and infrastructure suites have been run and verified on Windows; they have not yet been run on Linux. The checkout keeps the repository's
+# own line endings (LF), as the Linux build and the Docker image see them. The live CRM specs skip themselves because none of their variables is set, no CRM address or
+# key and no mail setting exists here, so nothing can be sent anywhere.
+name: verify-browser
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-browser-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  browser:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # One screen size per job: they run side by side and a failure names its screen size.
+        project: ["Desktop Chrome", "Mobile 320", "Mobile 375", "Mobile 390"]
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install exactly what the lockfile says
+        run: npm ci
+      - name: Production build
+        run: npm run build
+        env:
+          NEXT_OUTPUT: standalone
+      - name: Install the browser
+        run: npx playwright install --with-deps chromium
+      # Served from a copy laid out like the Docker image, so the build folder is left as built. One step: a server started in an earlier step may not outlive it on Windows.
+      - name: Browser tests (${{ matrix.project }}) against the built website on port 3101
+        shell: bash
+        env:
+          PROJECT: ${{ matrix.project }}
+        run: |
+          set -euo pipefail
+          work="$(cygpath -u "${RUNNER_TEMP}")"
+          site="$work/site"
+          mkdir -p "$site/.next"
+          cp -r .next/standalone/. "$site/"
+          cp -r .next/static "$site/.next/static"
+          cp -r public "$site/public"
+          cp -r node_modules/@img "$site/node_modules/"
+          (cd "$site" && NODE_ENV=production HOSTNAME=127.0.0.1 PORT=3101 node server.js > "$work/site.log" 2>&1) &
+          trap 'kill %1 2>/dev/null || true' EXIT
+          curl -sSf --retry 40 --retry-delay 1 --retry-connrefused http://127.0.0.1:3101/api/health
+          echo
+          npx playwright test --project="$PROJECT" --workers=2 || { echo "---- website log (end) ----"; tail -n 200 "$work/site.log"; exit 1; }
+
+  infrastructure:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Production build
+        run: npm run build
+        env:
+          NEXT_OUTPUT: standalone
+      - name: Install the browser
+        run: npx playwright install --with-deps chromium
+      - name: All infrastructure specs (local stand-ins only)
+        run: npx playwright test --project=Infrastructure --no-deps --workers=1
