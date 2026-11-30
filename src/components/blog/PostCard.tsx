@@ -8,7 +8,7 @@ export function PostCard({
   // Default matches /blog and the related-posts grid on article pages
   // (grid-cols-1 → sm:grid-cols-2 → lg:grid-cols-3). BlogPreview on the
   // homepage jumps straight to 3 columns at sm: and needs its own value.
-  sizes = "(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw",
+  sizes = "(min-width: 1280px) 410px, (min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw",
 }: {
   post: BlogPost;
   sizes?: string;

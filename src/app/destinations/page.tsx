@@ -62,7 +62,7 @@ export default function DestinationsPage() {
               <DestinationCard
                 destination={d}
                 priority={i < 4}
-                sizes="(min-width: 1024px) 25vw, (min-width: 640px) 50vw, 100vw"
+                sizes="(min-width: 1280px) 340px, (min-width: 1024px) 25vw, (min-width: 640px) 50vw, 100vw"
               />
             </Reveal>
           ))}

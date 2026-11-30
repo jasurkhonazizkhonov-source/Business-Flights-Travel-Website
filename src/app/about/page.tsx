@@ -234,7 +234,7 @@ export default function AboutPage() {
                   // the people are. Replace the photo with real team or office photography when it exists.
                   alt="Illustrative photograph: people reviewing notes together around a table"
                   fill
-                  sizes="(min-width: 1024px) 40vw, 90vw"
+                  sizes="(min-width: 1280px) 520px, (min-width: 1024px) 40vw, 90vw"
                   className="object-cover"
                 />
               </div>

@@ -21,7 +21,7 @@ export function HowItWorksSteps() {
                 src={step.image}
                 alt={step.imageAlt}
                 fill
-                sizes="(min-width: 1024px) 50vw, 100vw"
+                sizes="(min-width: 1280px) 600px, (min-width: 1024px) 50vw, 100vw"
                 className="object-cover"
                 loading={i === 0 ? undefined : "lazy"}
                 priority={i === 0}

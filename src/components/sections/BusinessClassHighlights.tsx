@@ -20,7 +20,7 @@ export function BusinessClassHighlights() {
               src="https://images.unsplash.com/photo-1700811476524-ebfc7ddff253?q=80&w=1400&auto=format&fit=crop"
               alt="A lie-flat business-class bed and seat on a long-haul international flight"
               fill
-              sizes="(min-width: 1024px) 50vw, 100vw"
+              sizes="(min-width: 1280px) 600px, (min-width: 1024px) 50vw, 100vw"
               className="object-cover"
             />
           </div>

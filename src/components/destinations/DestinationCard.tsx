@@ -14,7 +14,7 @@ export function DestinationCard({
   // pass their own accurate value, or next/image has no way to know the
   // card renders at ~50vw instead of 100vw and fetches a much larger
   // source width than the image is ever displayed at.
-  sizes = "(min-width: 1280px) 25vw, (min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw",
+  sizes = "(min-width: 1280px) 340px, (min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw",
 }: {
   destination: Destination;
   priority?: boolean;

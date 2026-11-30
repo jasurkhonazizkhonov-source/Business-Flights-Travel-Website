@@ -42,7 +42,7 @@ export function HomeSeoSection() {
               src="https://images.unsplash.com/photo-1769454625177-b031788425da?q=80&w=1400&auto=format&fit=crop"
               alt="A quiet international airport departure gate"
               fill
-              sizes="(min-width: 1024px) 50vw, 100vw"
+              sizes="(min-width: 1280px) 600px, (min-width: 1024px) 50vw, 100vw"
               className="object-cover"
             />
           </div>

@@ -29,7 +29,7 @@ export function BlogPreview() {
             {/* This grid jumps straight from 1 to 3 columns at sm: (no
                 2-column step, unlike /blog's grid), so it needs its own
                 sizes rather than PostCard's shared default. */}
-            <PostCard post={post} sizes="(min-width: 640px) 33vw, 100vw" />
+            <PostCard post={post} sizes="(min-width: 1280px) 410px, (min-width: 640px) 33vw, 100vw" />
           </Reveal>
         ))}
       </div>

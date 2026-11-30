@@ -56,7 +56,7 @@ export default function BlogIndexPage() {
                 alt={featured.title}
                 fill
                 priority
-                sizes="(min-width: 1024px) 50vw, 100vw"
+                sizes="(min-width: 1280px) 640px, (min-width: 1024px) 50vw, 100vw"
                 className="object-cover transition-transform duration-700 ease-out group-hover:scale-105"
               />
             </div>
