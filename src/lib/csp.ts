@@ -1,3 +1,5 @@
+import { GOOGLE_TAG_CSP } from "@/lib/google-tag";
+
 // The Content-Security-Policy, built per request (src/proxy.ts) because the script policy carries a one-time nonce.
 //
 //   strict (the default)  script-src 'self' 'nonce-<fresh per request>': Next's own inline framework scripts carry that nonce, so an attacker-injected
@@ -30,8 +32,11 @@ export function cspScriptMode(env: Record<string, string | undefined> = process.
   return env.CSP_SCRIPT_MODE?.trim().toLowerCase() === "compat" ? "compat" : "strict";
 }
 
-export function contentSecurityPolicy(options: { nonce?: string; mode?: CspScriptMode; dev?: boolean }): string {
+export function contentSecurityPolicy(options: { nonce?: string; mode?: CspScriptMode; dev?: boolean; googleTag?: boolean }): string {
   const { nonce, dev = false } = options;
+  // Only when the Google Tag Manager container is enabled (src/lib/google-tag.ts): the hosts its beacons and one frame need. Scripts are never allowed by host, only by nonce.
+  const tag = options.googleTag ? GOOGLE_TAG_CSP : undefined;
+  const hosts = (list: readonly string[] | undefined) => (list?.length ? ` ${list.join(" ")}` : "");
   // strict needs a nonce: with none, fall back to compat rather than emit a policy that would block Next's own scripts
   const strict = (options.mode ?? "strict") === "strict" && !!nonce;
   const scriptSrc = strict ? `script-src 'self' 'nonce-${nonce}'` : `script-src 'self' 'unsafe-inline'`;
@@ -47,11 +52,11 @@ export function contentSecurityPolicy(options: { nonce?: string; mode?: CspScrip
     // the development server also needs it (hot reload injects styles).
     "style-src 'self' 'unsafe-inline'",
     ...(dev ? [] : [`style-src-elem 'self' '${SONNER_STYLE_HASH}' '${EMPTY_STYLE_HASH}'`, "style-src-attr 'unsafe-inline'"]),
-    "img-src 'self' data:",
+    `img-src 'self' data:${hosts(tag?.img)}`,
     "font-src 'self' data:",
     // the dev server's hot-reload socket is a separate scheme from 'self'
-    `connect-src 'self'${dev ? " ws://localhost:* http://localhost:*" : ""}`,
-    "frame-src 'none'",
+    `connect-src 'self'${dev ? " ws://localhost:* http://localhost:*" : ""}${hosts(tag?.connect)}`,
+    tag ? `frame-src${hosts(tag.frame)}` : "frame-src 'none'",
     "worker-src 'none'",
     "frame-ancestors 'none'",
     "base-uri 'self'",

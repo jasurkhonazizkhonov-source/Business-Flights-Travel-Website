@@ -1,6 +1,6 @@
 "use server";
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { headers } from "next/headers";
 import { after } from "next/server";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -11,14 +11,19 @@ import { checkPhoneNumber, phoneProblemMessage } from "@/lib/phone";
 import { findAirportByIata } from "@/data/airports";
 import { canonicalSegments } from "@/lib/canonical-segments";
 import { flightRequestSchema, type FlightRequestInput } from "@/lib/validations/flight-request";
-import { sendFlightRequestNotification, type FlightRequestSegment } from "@/lib/email/flight-request-notification";
+import { sendFlightRequestNotification, type FlightRequestNotificationInput, type FlightRequestSegment } from "@/lib/email/flight-request-notification";
 import { captureSubmissionInfo } from "@/lib/submission-info";
 import { gmailMailer } from "@/lib/email/mailer";
-import { postFlightInquiry } from "@/lib/crm-api/client";
+import { postFlightInquiry, putFlightInquiry } from "@/lib/crm-api/client";
+import { notificationLedger, versionKey } from "@/lib/notification-ledger";
+import { createFlightNotifier } from "@/lib/flight-notifier";
+import { submissionKeys } from "@/lib/submission-keys";
+import { UNRESOLVED_CLIENT } from "@/lib/rate-limit-client";
 import { buildFlightInquiryBody } from "@/lib/crm-api/flight-inquiry";
 import { DATE_FLEXIBILITY_LABEL, resolveDateFlexibility } from "@/lib/validations/flight-request-options";
 import { createRequestSigner } from "@/lib/crm-api/visitor-context";
-import { crmApiConfig } from "@/server/crm-api";
+import { crmApiConfig, crmOutageEmailEnabled } from "@/server/crm-api";
+import { earlierFlightBody } from "@/server/earlier-flight-version";
 
 export type SubmitFlightRequestResult =
   | {
@@ -33,10 +38,22 @@ export type SubmitFlightRequestResult =
         /** The date flexibility the customer chose, in the form's own words ("Exact dates", "± 2 days"); absent when the request did not say. */
         dateFlexibility?: string;
       };
+      /** Present when this was a CHANGE to a request already received: "updated" = the request now shows it; "noted" = passed to the specialist already working on it. */
+      change?: "updated" | "noted";
+      /**
+       * True only when this answer is the visitor's FIRST confirmation of this request (a new request; a repeat whose earlier answer was lost; a change that was applied or
+       * noted): the one case an advertising conversion may be counted for. Absent for a repeat of something already confirmed. It says nothing about the lead and carries no
+       * identifier (src/lib/flight-notifier.ts).
+       */
+      firstConfirmation?: true;
     }
   | { ok: false; error: string; fieldErrors?: Record<string, string> };
 
 const MIN_FORM_FILL_MS = 2500;
+/** How many earlier versions of this submission the form may send along (see `earlierAttempts`). */
+const MAX_EARLIER_ATTEMPTS = 5;
+const OUTAGE_MESSAGE =
+  "We couldn't reach our booking system, so your request may not have been saved there. We have sent it to our travel team by email. If you don't hear from us soon, please call or email us.";
 
 function friendlyError(message = "We're sorry, something went wrong while submitting your request. Please try again or contact our travel specialists directly."): SubmitFlightRequestResult {
   return { ok: false, error: message };
@@ -61,7 +78,7 @@ async function afterResponse(task: () => Promise<unknown>, label: string): Promi
 //
 // There is NO database fallback. If the CRM cannot be reached the customer is told so and nothing is stored here; the same form keeps the
 // same submission key, so pressing "submit" again after the CRM is back is safe.
-export async function submitFlightRequest(input: FlightRequestInput): Promise<SubmitFlightRequestResult> {
+export async function submitFlightRequest(input: FlightRequestInput & { earlierAttempts?: FlightRequestInput[] }): Promise<SubmitFlightRequestResult> {
   const headerList = await headers();
   const ip = rateLimitClientKey(headerList);
 
@@ -112,19 +129,102 @@ export async function submitFlightRequest(input: FlightRequestInput): Promise<Su
   const api = crmApiConfig("flight-inquiry", "flight request");
   if (!api.ok) return friendlyError();
 
+  const body = buildFlightInquiryBody(data, phone.e164);
   // The submission key the form minted is the Idempotency-Key: every attempt of this submission - the automatic retry Next.js makes of a failed
   // Server Action POST, a retry inside postFlightInquiry, the visitor pressing submit again - carries the same key, and the CRM turns them into
-  // ONE lead. A caller without a key (an older cached client bundle) gets a fresh one for this call only, which still makes the retries inside
-  // this call safe.
-  const idempotencyKey = data.submissionId ?? randomUUID();
-
-  const outcome = await postFlightInquiry({
-    config: api.config,
-    body: buildFlightInquiryBody(data, phone.e164),
-    idempotencyKey,
-    sign: createRequestSigner(submissionInfo, api.config.ingestSecret),
+  // ONE lead. A reloaded page has a new key, so for a short while the very same request is sent under the key it went under first
+  // (src/lib/submission-keys.ts); only the visitor who first sent it may then change it. A caller without a key (an older cached client bundle) gets a fresh one,
+  // subject to the same rules. `ip` is the rate limits' client key; when visitors cannot be told apart, nobody counts as the same one.
+  const { key: idempotencyKey, reused, sameVisitor } = submissionKeys.resolve(data.submissionId ?? randomUUID(), JSON.stringify(body), ip === UNRESOLVED_CLIENT ? undefined : ip);
+  const version = versionKey(idempotencyKey, JSON.stringify(body));
+  const sign = createRequestSigner(submissionInfo, api.config.ingestSecret);
+  const flexibility = resolveDateFlexibility(data);
+  const route = `${canonicalFrom.city} (${canonicalFrom.iata}) → ${canonicalTo.city} (${canonicalTo.iata})`;
+  const summary = {
+    tripType: data.tripType,
+    route,
+    departureDate: firstSegment.departureDate,
+    returnDate: data.returnDate,
+    passengers: data.adults + data.children + data.infants,
+    cabinClass: data.cabinClass,
+    ...(flexibility.days !== null ? { dateFlexibility: DATE_FLEXIBILITY_LABEL[flexibility.days] } : flexibility.flexible ? { dateFlexibility: "Flexible" } : {}),
+  };
+  // The team's e-mail about this request. Everything in it was submitted by the customer or computed here; its legs are the resolved ones, never the browser's text.
+  const emailSegments: FlightRequestSegment[] = segments.map(({ from, to, departureDate }) => ({ from, to, departureDate }));
+  const notification = (kind?: FlightRequestNotificationInput["kind"]): FlightRequestNotificationInput => ({
+    firstName: data.firstName,
+    lastName: data.lastName,
+    email: data.email,
+    phoneE164: phone.e164,
+    tripType: data.tripType,
+    cabinClass: data.cabinClass,
+    adults: data.adults,
+    children: data.children,
+    infants: data.infants,
+    flexibleDates: flexibility.flexible,
+    dateFlexibilityDays: flexibility.days,
+    preferredAirline: data.preferredAirline,
+    budget: data.budget,
+    budgetCurrency: data.budgetCurrency,
+    notes: data.notes,
+    segments: emailSegments,
+    returnDate: data.returnDate,
+    submittedAt: submissionInfo.capturedAt,
+    submission: { ip: submissionInfo.ip, location: submissionInfo.location, locationSource: submissionInfo.locationSource },
+    ...(kind ? { kind } : {}),
   });
+  // Internal-only notification - NOT the customer-facing response. Queued AFTER the CRM has the request, so an email failure can never roll back (or appear to roll
+  // back) a successful submission; it runs after the response because the SMTP path has a real worst-case latency (~20s, src/lib/email/mailer.ts). When it is sent, and
+  // how often, is src/lib/flight-notifier.ts; the outage e-mail is off unless CRM_OUTAGE_EMAIL_FALLBACK=on (it is awaited, so the visitor is told only the truth).
+  const notifier = createFlightNotifier({
+    ledger: notificationLedger,
+    version,
+    send: async (kind) => {
+      const sent = await sendFlightRequestNotification(notification(kind), { mailer: gmailMailer }).catch((err) => {
+        console.error(`[submitFlightRequest] internal notification email failed (${describeError(err)})`);
+        return undefined;
+      });
+      return !!sent?.sent;
+    },
+    defer: (task) => afterResponse(task, "internal notification"),
+    outageEmailEnabled: crmOutageEmailEnabled(),
+  });
+  const whenUnavailable = async (mayBeStored: boolean): Promise<SubmitFlightRequestResult> => {
+    if (!(await notifier.unavailable(mayBeStored))) return friendlyError();
+    console.warn("[submitFlightRequest] the CRM was unavailable; the request was e-mailed to the team as unconfirmed");
+    return friendlyError(OUTAGE_MESSAGE);
+  };
+
+  const outcome = await postFlightInquiry({ config: api.config, body, idempotencyKey, sign });
   const ms = Math.round(performance.now() - startedAt);
+
+  // The same submission key with a DIFFERENT request: the visitor changed the form after an attempt whose answer was lost. The form sends the versions it tried, and the
+  // CRM applies the change only if its latest version is one of them (PUT, docs/CRM_API_INTEGRATION.md, "Changing a request").
+  if (outcome.status === "rejected" && outcome.httpStatus === 409) {
+    const current = JSON.stringify(body);
+    const earlier = (Array.isArray(input.earlierAttempts) ? input.earlierAttempts.slice(-MAX_EARLIER_ATTEMPTS) : []).map(earlierFlightBody).filter((b): b is string => !!b && b !== current);
+    // A request sent under an earlier key (after a reload) may be the CRM's latest version of that lead: naming it as known makes the CRM answer "unchanged".
+    // Somebody else's identical request names only itself, which can confirm what the CRM holds but never replace it with something else.
+    const candidates = reused ? (sameVisitor ? [...earlier, current] : [current]) : data.submissionId ? earlier : [];
+    if (candidates.length > 0) {
+      const knownVersions = [...new Set(candidates)].map((b) => createHash("sha256").update(b, "utf8").digest("hex"));
+      const update = await putFlightInquiry({ config: api.config, body, idempotencyKey, knownVersions, sign });
+      if (update.status === "changed") {
+        submissionKeys.changed(idempotencyKey, current);
+        console.info(`[submitFlightRequest] a changed request was accepted by the CRM (${update.outcome}, attempts: ${update.attempts})`);
+        const first = await notifier.changed(update.outcome, update.earlierOutcomeUnknown);
+        // "unchanged": this version is already the CRM's latest; whether it was applied or noted is not said, so the visitor is told neither.
+        return { ok: true, summary, ...(update.outcome === "unchanged" ? {} : { change: update.outcome }), ...(first ? { firstConfirmation: true as const } : {}) };
+      }
+      if (update.status === "unavailable") {
+        console.error(`[submitFlightRequest] the CRM could not be reached to change a request (${update.httpStatus ?? "no answer"}, attempts: ${update.attempts})`);
+        return whenUnavailable(update.outcomeUnknown);
+      }
+      console.error(`[submitFlightRequest] the CRM did not accept a change (HTTP ${update.httpStatus})`);
+    }
+    submissionKeys.refused(current, sameVisitor); // so that the reload the message asks for really sends a new request (only for the visitor who holds the key)
+    return friendlyError("We've already received a request from this page. Please reload the page to send a new one, or contact our travel specialists directly.");
+  }
 
   if (outcome.status !== "created" && outcome.status !== "duplicate") {
     // Fixed tags and codes only - never the request, the customer's details, the key, or the CRM's message text.
@@ -139,71 +239,19 @@ export async function submitFlightRequest(input: FlightRequestInput): Promise<Su
         console.error(`[submitFlightRequest] the CRM could not be reached after ${outcome.attempts} attempt(s) (${outcome.reason}${outcome.httpStatus ? `, HTTP ${outcome.httpStatus}` : ""}) in ${ms}ms`);
         break;
     }
-    if (outcome.status === "rejected" && outcome.httpStatus === 409) {
-      // The same submission key was already used for a DIFFERENT request (the visitor changed the form after an attempt whose answer was lost).
-      return friendlyError("We've already received a request from this page. Please reload the page to send a new one, or contact our travel specialists directly.");
-    }
-    return friendlyError();
+    return outcome.status === "unavailable" ? whenUnavailable(outcome.outcomeUnknown) : friendlyError();
   }
 
-  const flexibility = resolveDateFlexibility(data);
-  const route = `${canonicalFrom.city} (${canonicalFrom.iata}) → ${canonicalTo.city} (${canonicalTo.iata})`;
-  const summary = {
-    tripType: data.tripType,
-    route,
-    departureDate: firstSegment.departureDate,
-    returnDate: data.returnDate,
-    passengers: data.adults + data.children + data.infants,
-    cabinClass: data.cabinClass,
-    ...(flexibility.days !== null ? { dateFlexibility: DATE_FLEXIBILITY_LABEL[flexibility.days] } : flexibility.flexible ? { dateFlexibility: "Flexible" } : {}),
-  };
   // Never the address itself - only whether one was captured and, if not, the value-free reason (see src/lib/client-ip.ts).
   const ipStatus = submissionInfo.ip ? "captured" : `unavailable (${ipUnavailable ?? "unknown"})`;
   console.info(
     `[submitFlightRequest] accepted by the CRM in ${ms}ms (attempts: ${outcome.attempts}; request ${api.config.ingestSecret ? "signed (v2)" : "not signed: LEAD_INGEST_SECRET is not configured"}; ip ${ipStatus}; location ${submissionInfo.location ? "captured" : "unavailable"})${outcome.status === "duplicate" ? " - duplicate of an already-received submission" : ""}`,
   );
 
-  // The CRM already has the request (a repeat of the same submission was answered as such): the customer gets the same success. No second
-  // email is sent, because the CRM's reply cannot tell us whether the first one was: `duplicate` only says the lead exists, and the CRM never
-  // learns whether this website's email was sent. Known limitation: if the first attempt's reply was lost, or the visitor pressed submit
-  // again after an error, that email is never sent (the CRM still has the lead and offers it to an agent). Making it retryable needs a
-  // CRM-side signal - see docs/CRM_API_INTEGRATION.md, "Internal notification e-mail and repeats".
-  if (outcome.status === "duplicate") return { ok: true, summary };
+  // The CRM already has the request. A "duplicate" gets the same success. Its e-mail is sent only when this website knows the first answer was lost - an earlier attempt of
+  // this call, or an earlier submission of this same version, that went unanswered - so the team hears of a request exactly once, and never twice for an ordinary repeat.
+  // After a restart that memory is gone and a repeat sends nothing (the CRM still has the lead and offers it to an agent).
+  const first = await notifier.accepted(outcome.status, outcome.earlierOutcomeUnknown);
 
-  // Internal-only notification to the Business Flights Travel team - NOT the customer-facing response, which is unchanged either way. Queued
-  // AFTER the CRM has the lead, so an email failure can never roll back (or appear to roll back) a successful submission; it runs after the
-  // response because the SMTP path has a real worst-case latency (~20s, src/lib/email/mailer.ts) that must never make the customer wait.
-  const emailSegments: FlightRequestSegment[] = segments.map(({ from, to, departureDate }) => ({ from, to, departureDate }));
-  await afterResponse(
-    () =>
-      sendFlightRequestNotification(
-        {
-          firstName: data.firstName,
-          lastName: data.lastName,
-          email: data.email,
-          phoneE164: phone.e164,
-          tripType: data.tripType,
-          cabinClass: data.cabinClass,
-          adults: data.adults,
-          children: data.children,
-          infants: data.infants,
-          flexibleDates: flexibility.flexible,
-          dateFlexibilityDays: flexibility.days,
-          preferredAirline: data.preferredAirline,
-          budget: data.budget,
-          budgetCurrency: data.budgetCurrency,
-          notes: data.notes,
-          segments: emailSegments,
-          returnDate: data.returnDate,
-          submittedAt: submissionInfo.capturedAt,
-          submission: { ip: submissionInfo.ip, location: submissionInfo.location, locationSource: submissionInfo.locationSource },
-        },
-        { mailer: gmailMailer },
-      ).catch((err) => {
-        console.error(`[submitFlightRequest] internal notification email failed (${describeError(err)})`);
-      }),
-    "internal notification",
-  );
-
-  return { ok: true, summary };
+  return { ok: true, summary, ...(first ? { firstConfirmation: true as const } : {}) };
 }

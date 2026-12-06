@@ -24,7 +24,10 @@ const SIN = { iata: "SIN", city: "Singapore", country: "Singapore", name: "Chang
 const CUSTOMER = { firstName: "Zelda", lastName: "Quillfeather", email: "zelda.q@example.org", phone: "+14155552671" };
 const NEEDLES = [KEY, INGEST, CUSTOMER.email, CUSTOMER.lastName, "+14155552671", "14155552671", "secret-passport-note"];
 
+// Each call is a request of its own: the server sends an identical request under the key it first went under (src/lib/submission-keys.ts).
+let flightCase = 0;
 const flightInput = (over: Record<string, unknown> = {}) => ({
+  notes: `flight case ${++flightCase}`,
   tripType: "ROUND_TRIP",
   segments: [{ from: JFK, to: CDG, departureDate: futureDate(30) }],
   returnDate: futureDate(40),
@@ -227,6 +230,29 @@ test.describe("the forms against a configured website and a stand-in CRM (produc
     expect(new Set(crm.requests.map((r) => r.headers["idempotency-key"])).size).toBe(1);
     expect(crm.requests[1].bodyText).toBe(crm.requests[0].bodyText);
     expect(crm.leadCount()).toBe(1);
+  });
+
+  test("flight request: the same request under a NEW key (a reloaded page) is ONE lead; a different request is a second one; two identical sends at once are one", async () => {
+    const input = flightInput();
+    expect(await call("submitFlightRequest", [input])).toMatch(/"ok":true/);
+    expect(await call("submitFlightRequest", [{ ...input, submissionId: randomUUID(), renderedAt: Date.now() - 9_000 }])).toMatch(/"ok":true/);
+    expect(new Set(crm.requests.map((r) => r.headers["idempotency-key"])).size).toBe(1);
+    expect(crm.leadCount()).toBe(1);
+    expect(await call("submitFlightRequest", [{ ...input, submissionId: randomUUID(), adults: 1 }])).toMatch(/"ok":true/);
+    expect(crm.leadCount()).toBe(2);
+    const twice = flightInput();
+    const answers = await Promise.all([call("submitFlightRequest", [twice]), call("submitFlightRequest", [{ ...twice, submissionId: randomUUID() }])]);
+    for (const answer of answers) expect(answer).toMatch(/"ok":true/);
+    expect(crm.leadCount()).toBe(3);
+  });
+
+  test("flight request: with a CRM that cannot change requests, the reload the refusal asks for really sends the changed request", async () => {
+    const input = flightInput();
+    await call("submitFlightRequest", [input]);
+    const changed = { ...input, adults: 1 };
+    expect(await call("submitFlightRequest", [{ ...changed, earlierAttempts: [input] }])).toContain("We've already received a request from this page");
+    expect(await call("submitFlightRequest", [{ ...changed, submissionId: randomUUID() }])).toMatch(/"ok":true/);
+    expect(crm.leadCount()).toBe(2);
   });
 
   test("flight request: a changed form under the SAME key is refused by the CRM (409); the visitor is told to reload, not shown a false success", async () => {

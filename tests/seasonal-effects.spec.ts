@@ -54,7 +54,7 @@ test.describe("which decoration a date shows", () => {
       expect(state.position).toBe("fixed");
       expect(state.pointer).toBe("none");
       expect(state.z).toBeLessThan(30);
-      expect(state.items).toBe(state.width >= 1024 ? 8 : 4);
+      expect(state.items, "four a side on a desktop, two on a small tablet, one on a phone").toBe(state.width >= 1024 ? 8 : state.width >= 640 ? 4 : 2);
       expect(state.focusable).toBe(0);
       expect(state.animations).toBeGreaterThan(0);
       expect(state.animated).toEqual(["opacity", "transform"].filter((k) => state.animated.includes(k)));

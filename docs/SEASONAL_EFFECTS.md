@@ -43,6 +43,8 @@ parameter.
 
 ## Guarantees, and the tests that hold them
 
+* How many pieces there are depends on the window width (`src/components/seasonal/seasonal.css`): four a side from 1024 px, two a side from 640 px, one a side
+  below that (phones, to cost less processor time).
 * Pieces stay inside the edge strips, outside the content column: they cannot cover text, forms, buttons or menus.
 * The layer ignores the pointer, is hidden from assistive technology and sits under the header, pop-ups, call button and cookie notice.
 * Nothing is shown, and nothing extra is downloaded, with reduced motion. Nothing is shown in print or forced colours.

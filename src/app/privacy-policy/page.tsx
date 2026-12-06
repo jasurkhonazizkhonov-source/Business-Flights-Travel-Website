@@ -2,7 +2,12 @@ import type { Metadata } from "next";
 import { LegalLayout, LegalSection } from "@/components/legal/LegalLayout";
 import { CONTACT_EMAIL, CONTACT_PHONE_DISPLAY, COMPANY_LEGAL_NAME, COMPANY_ADDRESS, SITE_NAME } from "@/lib/constants";
 import { pageMetadata } from "@/lib/seo";
+import { googleTagContainerId } from "@/lib/google-tag";
 
+// Sections 6 and 8 have two states, chosen by the server's own setting (GTM_CONTAINER_ID): by default the site loads nothing from Google and the text says so; with a container
+// configured it describes Google Tag Manager and Google Ads conversion measurement (marketing consent only). The second wording is a draft that needs counsel's review before the
+// setting is turned on in production, together with a new "Last updated" date (docs/ENVIRONMENT.md, docs/LEGAL.md).
+//
 // Drafted to match what the site actually does (flight request form,
 // contact form, newsletter signup, CRM integration) — see docs/LEGAL.md
 // for attorney-review status and what's intentionally written in general
@@ -18,6 +23,7 @@ export const metadata: Metadata = pageMetadata({
 const LAST_UPDATED = "November 8, 2026";
 
 export default function PrivacyPolicyPage() {
+  const googleTag = googleTagContainerId() !== undefined;
   return (
     <LegalLayout
       title="Privacy Policy"
@@ -134,11 +140,22 @@ export default function PrivacyPolicyPage() {
           <li>Hosting, network and security providers that run and protect the Site (for example Cloudflare)</li>
           <li>The CRM system described above</li>
           <li>Communication tools we use to call, email, or message you about your request</li>
+          {googleTag && <li>Google (Google Tag Manager and Google Ads), only if you accept the &quot;Marketing&quot; cookie category</li>}
         </ul>
-        <p>
-          We do not currently use an analytics provider; see our <a href="/cookie-policy">Cookie Policy</a>, which will be updated
-          before any is added.
-        </p>
+        {googleTag ? (
+          <p>
+            <strong>Advertising measurement.</strong> If you accept the &quot;Marketing&quot; category, Google receives technical
+            information from your browser (such as your IP address and the page you are viewing) and, when a flight request is
+            confirmed, a one-time random ID and whether the form was on our home page or flights page. It does not receive your
+            name, email address, phone number or the details of your request. We use this to measure whether our Google advertising
+            leads to flight requests. We do not use an analytics provider; see our <a href="/cookie-policy">Cookie Policy</a>.
+          </p>
+        ) : (
+          <p>
+            We do not currently use an analytics provider; see our <a href="/cookie-policy">Cookie Policy</a>, which will be updated
+            before any is added.
+          </p>
+        )}
         <p>
           These providers only receive the information necessary to perform their function for us, and are expected to protect it
           accordingly. We do not permit them to use your information for their own independent purposes.
@@ -160,12 +177,21 @@ export default function PrivacyPolicyPage() {
       </LegalSection>
 
       <LegalSection heading="8. Cookies and Similar Technologies">
-        <p>
-          This Site does not currently set any cookies. Your cookie preference — for optional categories that would only apply if
-          we add analytics or marketing tools in the future — is stored in your browser&apos;s local storage rather than a cookie.
-          Full details are in our <a href="/cookie-policy">Cookie Policy</a>, including how to review or change that preference at
-          any time.
-        </p>
+        {googleTag ? (
+          <p>
+            This Site does not set any cookies of its own for its forms. If you accept the &quot;Marketing&quot; category, Google
+            Tag Manager and Google Ads conversion measurement are loaded and Google may set cookies on your device. Your cookie
+            preference is stored in your browser&apos;s local storage rather than a cookie. Full details are in our{" "}
+            <a href="/cookie-policy">Cookie Policy</a>, including how to review or change that preference at any time.
+          </p>
+        ) : (
+          <p>
+            This Site does not currently set any cookies. Your cookie preference — for optional categories that would only apply if
+            we add analytics or marketing tools in the future — is stored in your browser&apos;s local storage rather than a cookie.
+            Full details are in our <a href="/cookie-policy">Cookie Policy</a>, including how to review or change that preference at
+            any time.
+          </p>
+        )}
       </LegalSection>
 
       <LegalSection heading="9. Data Retention">

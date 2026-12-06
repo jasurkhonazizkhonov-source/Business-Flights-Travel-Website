@@ -1,5 +1,5 @@
 import "server-only";
-import { resolveCrmApiConfig, type CrmApiConfig, type CrmApiTarget } from "@/lib/crm-api/config";
+import { outageEmailFallbackEnabled, resolveCrmApiConfig, type CrmApiConfig, type CrmApiTarget } from "@/lib/crm-api/config";
 
 // The ONLY place the website's CRM credentials are read from the environment. "server-only" makes the build fail if a client component ever
 // imports this module (directly or through another module), so CRM_API_KEY / LEAD_INGEST_SECRET cannot reach browser JavaScript.
@@ -17,6 +17,10 @@ function report(scope: string, messages: string[], level: "error" | "warn"): voi
     reported.add(key);
     (level === "error" ? console.error : console.warn)(`[crm-api] ${scope}: ${message}`);
   }
+}
+
+export function crmOutageEmailEnabled(): boolean {
+  return outageEmailFallbackEnabled(process.env);
 }
 
 export function crmApiConfig(target: CrmApiTarget, scope: string): { ok: true; config: CrmApiConfig } | { ok: false } {

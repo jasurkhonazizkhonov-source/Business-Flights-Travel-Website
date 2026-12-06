@@ -84,46 +84,22 @@ the CRM accepted the request and **not** for a repeat (`duplicate`).
 | CRM answer | Website behaviour |
 |---|---|
 | `201 {ok,leadId,duplicate:false}` | success; the internal e-mail is sent |
-| `200 {ok,leadId,duplicate:true}` | success; **no** e-mail is sent (the CRM's reply cannot say whether the first one was — see "Internal notification e-mail and repeats") |
+| `200 {ok,leadId,duplicate:true}` | success; the internal e-mail is sent only if an earlier attempt at this version got no answer (see "Changing a request, and the notification e-mail") |
 | network error, timeout (10 s per attempt), `429` (honours `Retry-After`, capped at 5 s), `500`, `502`–`504`, an unreadable `2xx` | retried with the **same key and the same bytes**: up to 3 attempts, 1 s then 2 s apart. Then a friendly error. The CRM turns every repeat into the same lead, so a retry cannot create a second one. |
 | `400` (`validation_failed`, `invalid_json`, `idempotency_key_required`), `413`, `415` | not retried; a friendly error; the log names the CRM's error `code` and the failing field **paths** only |
-| `409 idempotency_key_reused` | not retried; the visitor is asked to reload the page (the same key was used for a *different* form — e.g. the visitor edited the form after an attempt whose answer was lost) |
+| `409 idempotency_key_reused` | the key was already used for a *different* form (edited after a lost answer): sent as a change (`PUT`, see below); if that is not possible the visitor is asked to reload the page |
 | `401`, `404` | not retried; friendly error; the log tells the operator to check `CRM_API_URL` / `CRM_API_KEY` and the private network |
 | anything else | friendly error |
 
 Fewer attempts than the CRM's suggested 5 are deliberate: a visitor is waiting. After the last failure the visitor can press the button again
 (the form keeps the same `submissionId`), which is safe for the same reason.
 
-### Internal notification e-mail and repeats (known limitation)
+**After a page reload** the form has a new `submissionId`. For 30 minutes from the first time it was seen, the website sends a request whose CRM body is
+identical in every field under the key it went under first (`src/lib/submission-keys.ts`), so the CRM answers `duplicate` and there is one lead. Only a
+SHA-256 of the body and the keys are held, in the running process; nothing is stored in the browser. Limits: a request changed in any field on the reloaded
+page is a new request; the memory is lost on a restart and is not shared between instances.
 
-The website's internal notification e-mail (`GMAIL_*`) is sent only when the CRM answers `201 duplicate:false`. The CRM's documentation says the
-same for a repeat ("treat exactly like success, do not send a second notification email"), and that is what the website does. The limitation is
-that **`duplicate:true` carries no information about the e-mail**: the CRM only knows the lead exists (`{ ok, leadId, duplicate }`), and it never
-learns whether this website sent, queued or failed to send an e-mail. Traced against the CRM at `4d33c29` (`createWebsiteFlightLead`, the
-`flight-inquiries` route):
-
-| Case | CRM answer | E-mail | Correct? |
-|---|---|---|---|
-| First submission, reply received | `201 duplicate:false` | sent (after the response) | yes |
-| CRM stored the lead, reply lost, same-call retry | `200 duplicate:true` (`attempts` > 1) | **not sent** | **no — the team's e-mail is lost** |
-| Visitor presses submit again after a website error that followed a stored lead | `200 duplicate:true` (`attempts` = 1) | **not sent** | **no — lost** |
-| Genuine repeat after a success (double click, Next.js action retry) | `200 duplicate:true` | not sent | yes |
-
-The last three rows return the identical response, and `attempts` does not separate them (a lost reply and a plain repeat can both show
-`attempts` of 1 or more), so sending on `duplicate` or on `attempts > 1` would trade the lost e-mail for duplicates and was deliberately **not**
-done. The website has no database, so it cannot remember which submissions it already e-mailed; a per-process memory would be wrong after a
-restart and is not a durable fix, so none was added either.
-
-What is **not** lost: the lead itself (one lead, one key) and its distribution to an agent, which the CRM performs on creation and again from its
-cron sweep. Only the website's own heads-up e-mail to the shared Gmail inbox can be missed, in the rare cases above. The e-mail was already
-best-effort (an SMTP failure after `201` loses it too).
-
-**Minimum CRM-side change that would make it retryable and idempotent** (not made here; the CRM repository was not touched): the CRM records
-whether the website has confirmed its notification, and says so in the reply. For example, add `"notified": boolean` to the success body
-(`false` on creation), plus an authenticated `POST /api/v1/website/flight-inquiries/{leadId}/notification` (bearer key, idempotent) that sets it.
-The website then sends the e-mail whenever the reply says `notified:false` (including on `duplicate:true`) and confirms afterwards; a repeat
-after confirmation says `notified:true` and sends nothing. Simpler alternative: the CRM sends the internal e-mail itself from the same insert, and
-the website drops its own.
+The e-mail and repeats: see "Changing a request, and the notification e-mail" at the end of this document.
 
 ## Contact message: `POST /api/public/contact-inquiry`
 
@@ -176,8 +152,10 @@ canonicalMessage = "CT-WEBSITE-REQUEST-V2" LF then the fields METHOD | path | co
   route per visitor; the CRM stores no subscriber IP.
 * **Signing is mandatory on both sides (2026-11-25).** A production website sends nothing without a usable secret (the visitor sees the generic failure with the form kept), and a production CRM refuses a missing, v1, invalid, expired or replayed signature with `401`, and everything with `503` if it has no secret. Rollout order and key rotation (`LEAD_INGEST_SECRET_PREVIOUS`): `WEBSITE_VPS_DEPLOYMENT_AND_ROLLBACK_RUNBOOK.md`, section Q. The flight call also needs `CRM_COMPANY_ID` (the CRM's `WEBSITE_API_COMPANY_ID`), because the signature binds the company.
 * The two servers' clocks must agree: the CRM accepts a timestamp at most 120 seconds old and 30 seconds ahead (keep both on NTP).
-* **Deployment order:** the CRM first (a build that has v2, with its secret set), the website second. The signing code is in the website release; a website
-  signing v2 against a CRM that predates it would be refused or ignored, which is why the CRM update comes first. See `docs/WEBSITE_VPS_DEPLOYMENT_AND_ROLLBACK_RUNBOOK.md`.
+* **Deployment order (corrected 6 December 2026):** the website that signs comes first, the newer CRM second. A CRM built on `c06207b` or later **always** requires a v2 signature in
+  production (no setting turns that off), so it must not go live until the live website is proven to sign with the matching secret. The reverse is safe: a signing website in
+  front of an older CRM works (the CRM ignores the signature, or verifies it when it holds the same secret). Earlier text in this file said "CRM first"; that applied to a CRM that
+  still accepted unsigned requests. See `docs/WEBSITE_VPS_DEPLOYMENT_AND_ROLLBACK_RUNBOOK.md`.
 
 ## Configuration
 
@@ -239,3 +217,15 @@ Run against the CRM's final commit `d48c7f1`, **built from a clean `git archive`
 **A production configuration finding (fixed in code on 2026-11-25).** With a `LEAD_INGEST_SECRET` configured but `WEBSITE_SIGNATURE_REQUIRED` not `true`, the CRM of that date treated an invalid, expired or **replayed** signature as unsigned and accepted it on the bearer key alone: the first run of the replay test created a second lead. The CRM now requires a valid signature in production whatever the flag says, and its deploy script refuses a configuration without the secret and the flag. Nothing was deployed by that change.
 
 To repeat it: start a CRM against a disposable database, then `CRM_CONTRACT_URL=… CRM_CONTRACT_KEY=… CRM_CONTRACT_SECRET=… CRM_CONTRACT_COMPANY_ID=… npx playwright test tests/crm-signed-live.spec.ts tests/crm-journey-live.spec.ts --project=Infrastructure --no-deps` (with `NEXT_OUTPUT=standalone npm run build` first for the journey spec). **What this is not:** a staging CRM on the real VPS, the real Cloudflare path, or the real mailbox; it is the real CRM code and a real PostgreSQL on this machine.
+
+## Changing a request, and the notification e-mail (2026-11-29)
+
+**Changing a request.** The form keeps the versions it sent without success. If a resend with changed details is answered 409, the server calls
+`PUT /api/v1/website/flight-inquiries/{submission key}` with the new body, signed like the creation call, and `If-Match` listing the SHA-256 of each earlier body.
+The CRM answers `updated` (applied to the lead), `noted` (somebody is working on it; attached as a note) or `unchanged`; the visitor is told which. A CRM without the
+operation (404/405) or a refusal (409/428) leaves the earlier behaviour: the visitor is asked to reload. Deploy order: a CRM with the operation can go first or last.
+
+**Internal notification e-mail and repeats.** Sent once per version of a request, tracked in memory by a hash only: for a new request; for a repeat answered
+"duplicate" only when an earlier attempt at that version got no answer (this fixes the lost e-mail when the first answer was lost); once for each accepted change, with
+its own subject. A repeat of an answered request sends nothing. After a restart the memory is empty and a repeat sends nothing, as before. A failed send releases the
+claim so a later repeat can try again.

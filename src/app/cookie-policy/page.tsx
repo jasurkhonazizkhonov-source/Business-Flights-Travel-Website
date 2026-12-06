@@ -2,7 +2,13 @@ import type { Metadata } from "next";
 import { LegalLayout, LegalSection } from "@/components/legal/LegalLayout";
 import { CONTACT_EMAIL, SITE_NAME } from "@/lib/constants";
 import { pageMetadata } from "@/lib/seo";
+import { googleTagContainerId } from "@/lib/google-tag";
 
+// Two states, chosen by the server's own setting (GTM_CONTAINER_ID, src/lib/google-tag.ts), so that this text always matches what the code does: with no container configured
+// (the default) the site loads nothing from Google and the text below says so; with one configured, the Marketing sections describe Google Tag Manager and Google Ads
+// conversion measurement, which load only after a visitor accepts "Marketing". The second wording is a draft that needs counsel's review before the setting is turned on in
+// production (docs/ENVIRONMENT.md), and the "Last updated" dates of this policy and the Privacy Policy must be revised at the same time.
+//
 // The "what this site actually sets" section below should be re-verified
 // against real cookie/storage usage at each future deploy — see docs/LEGAL.md.
 // As of this writing the site sets no cookies at all. There IS now a
@@ -23,6 +29,7 @@ export const metadata: Metadata = pageMetadata({
 const LAST_UPDATED = "September 7, 2026";
 
 export default function CookiePolicyPage() {
+  const googleTag = googleTagContainerId() !== undefined;
   return (
     <LegalLayout
       title="Cookie Policy"
@@ -45,6 +52,7 @@ export default function CookiePolicyPage() {
           flight request form, contact form, and newsletter signup all work through standard page requests handled entirely on our
           server — none of them rely on a cookie or browser storage to function, so there is nothing essential to disclose beyond
           what your browser and our hosting provider do automatically to deliver the page to you.
+          {googleTag && " The one exception is the optional Marketing category described below, which applies only if you accept it."}
         </p>
         <p>
           On your first visit, a short notice confirms this and lets you record a preference for optional categories below —
@@ -57,21 +65,50 @@ export default function CookiePolicyPage() {
           are useful to visitors — in aggregate, not to build individual profiles — it will only load for visitors who have
           accepted the &quot;Analytics&quot; category in Cookie Preferences. Declining does not affect your ability to use the
           flight request form or any other part of the Site.
+          {googleTag && " Accepting the Analytics category alone does not load Google Tag Manager or any other Google tag."}
         </p>
         <h3>Marketing cookies</h3>
-        <p>
-          We do not use third-party advertising or retargeting cookies on this Site, and have no current plans to. If that ever
-          changes, this policy will be updated first, and any such cookie would likewise only be set for visitors who have
-          accepted the &quot;Marketing&quot; category.
-        </p>
+        {googleTag ? (
+          <>
+            <p>
+              If you accept the &quot;Marketing&quot; category, this Site loads Google Tag Manager, which we use for Google Ads
+              conversion measurement: to see whether our Google advertising leads to a flight request. We do not use Google
+              Analytics. When you accept, Google receives your IP address and browser details, the address of the page you are on
+              and a way to recognise that a visit followed a Google advertisement, and Google may set cookies on your device for
+              this. When a flight request is confirmed, a one-time random ID and the place the form was on (home page or flights
+              page) are sent; <strong>your name, email address, phone number and request details are not sent</strong>.
+            </p>
+            <p>
+              Nothing from Google is loaded before you accept, if you choose &quot;Reject Non-Essential&quot;, or if you accept only
+              Analytics. If you later withdraw your choice, Google is not loaded on the pages you open afterwards; a page that was
+              already open keeps running until you leave it, and cookies Google has already set stay on your device until you
+              delete them in your browser settings.
+            </p>
+          </>
+        ) : (
+          <p>
+            We do not use third-party advertising or retargeting cookies on this Site, and have no current plans to. If that ever
+            changes, this policy will be updated first, and any such cookie would likewise only be set for visitors who have
+            accepted the &quot;Marketing&quot; category.
+          </p>
+        )}
       </LegalSection>
 
       <LegalSection heading="3. Third-Party Cookies">
-        <p>
-          The Site does not currently embed any third-party service that sets its own cookies. If we begin using one — for
-          instance, an analytics provider — this policy will be updated to name that service before it goes live, and any cookies
-          it sets will be governed by that provider&apos;s own privacy and cookie policies in addition to this one.
-        </p>
+        {googleTag ? (
+          <p>
+            The only third-party service on this Site that may set its own cookies is Google Tag Manager with Google Ads
+            conversion measurement, and only for visitors who have accepted the &quot;Marketing&quot; category (see above). Any
+            cookies it sets are governed by Google&apos;s own privacy and cookie policies in addition to this one. If we begin using
+            another service, this policy will be updated to name it before it goes live.
+          </p>
+        ) : (
+          <p>
+            The Site does not currently embed any third-party service that sets its own cookies. If we begin using one — for
+            instance, an analytics provider — this policy will be updated to name that service before it goes live, and any cookies
+            it sets will be governed by that provider&apos;s own privacy and cookie policies in addition to this one.
+          </p>
+        )}
       </LegalSection>
 
       <LegalSection heading="4. How to Control Cookies">

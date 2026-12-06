@@ -49,7 +49,9 @@ function Switch({
 // library, no third-party consent SDK. Deferred via next/dynamic (see
 // DeferredCookieConsent.tsx) so it's never part of the critical initial
 // bundle either.
-export function CookieConsent() {
+// `googleTag` = the server has a Google Tag Manager container configured (GTM_CONTAINER_ID, src/lib/google-tag.ts). It changes only the DESCRIPTIONS below, so that they match
+// what the site does; the categories, their defaults and the choices are the same either way. Without a container (the default) the original wording stands.
+export function CookieConsent({ googleTag = false }: { googleTag?: boolean }) {
   // Lazy initializers, not an effect: this component is only ever mounted
   // client-side (loaded via next/dynamic with ssr:false — see
   // DeferredCookieConsent.tsx), so there's no server-rendered markup that
@@ -161,33 +163,35 @@ export function CookieConsent() {
           data-hide-floating-cta
           role="region"
           aria-label="Cookie notice"
-          className="fixed inset-x-0 bottom-0 z-50 border-t border-[var(--color-navy-950)]/10 bg-white/97 px-4 py-3 shadow-[0_-12px_32px_-12px_rgba(10,26,48,0.25)] backdrop-blur sm:px-6 sm:py-4"
+          className="fixed inset-x-0 bottom-0 z-50 border-t border-[var(--color-navy-950)]/10 bg-white/97 px-3 py-2.5 shadow-[0_-12px_32px_-12px_rgba(10,26,48,0.25)] backdrop-blur sm:px-6 sm:py-4"
         >
           {/* Side by side only from 768 px: between 640 and about 700 px the three buttons left the text a column so narrow that the notice filled over half of the screen (and 88% of a landscape phone). */}
-          <div className="mx-auto flex max-w-7xl flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          {/* On a phone the notice stays low so it covers as little of the page as possible: no icon, and the three choices share one row (44 px tall each). */}
+          <div className="mx-auto flex max-w-7xl flex-col gap-2 md:flex-row md:items-center md:justify-between md:gap-3">
             <div className="flex items-start gap-3 md:max-w-2xl">
-              <Cookie size={20} className="mt-0.5 shrink-0 text-[var(--color-gold-600)]" aria-hidden="true" />
+              <Cookie size={20} className="mt-0.5 hidden shrink-0 text-[var(--color-gold-600)] sm:block" aria-hidden="true" />
               <p className="text-[0.8125rem] leading-snug text-[var(--color-navy-950)]/80 sm:text-sm sm:leading-relaxed">
-                We don&apos;t use advertising or tracking cookies — only what&apos;s required to run this site. If we ever add optional
-                analytics, your choice here will control it. See our{" "}
+                {googleTag
+                  ? "We use only what's required to run this site unless you accept Marketing, which loads Google Tag Manager to measure whether our Google advertising leads to a flight request. Your choice here controls it. See our "
+                  : "We don't use advertising or tracking cookies — only what's required to run this site. If we ever add optional analytics, your choice here will control it. See our "}
                 <Link href="/cookie-policy" className="underline decoration-dotted underline-offset-2 hover:text-[var(--color-gold-600)]">
                   Cookie Policy
                 </Link>
                 .
               </p>
             </div>
-            <div className="flex shrink-0 flex-wrap gap-2.5 md:flex-nowrap">
+            <div className="grid grid-cols-3 gap-2 md:flex md:shrink-0 md:flex-nowrap md:gap-2.5">
               <button
                 type="button"
                 onClick={() => setPreferencesOpen(true)}
-                className="min-h-11 rounded-full border border-[var(--color-navy-950)]/15 px-4 text-sm font-semibold text-[var(--color-navy-950)] transition-colors hover:border-[var(--color-navy-950)]/30"
+                className="min-h-11 rounded-full border border-[var(--color-navy-950)]/15 px-1.5 text-xs font-semibold leading-tight text-[var(--color-navy-950)] transition-colors hover:border-[var(--color-navy-950)]/30 md:px-4 md:text-sm"
               >
                 Manage Preferences
               </button>
               <button
                 type="button"
                 onClick={rejectNonEssential}
-                className="min-h-11 rounded-full bg-[var(--color-navy-950)] px-5 text-sm font-semibold text-white transition-colors hover:bg-[var(--color-gold-600)]"
+                className="min-h-11 rounded-full bg-[var(--color-navy-950)] px-1.5 text-xs font-semibold leading-tight text-white transition-colors hover:bg-[var(--color-gold-600)] md:px-5 md:text-sm"
               >
                 Reject Non-Essential
               </button>
@@ -195,7 +199,7 @@ export function CookieConsent() {
               <button
                 type="button"
                 onClick={acceptAll}
-                className="min-h-11 rounded-full bg-[var(--color-navy-950)] px-5 text-sm font-semibold text-white transition-colors hover:bg-[var(--color-gold-600)]"
+                className="min-h-11 rounded-full bg-[var(--color-navy-950)] px-1.5 text-xs font-semibold leading-tight text-white transition-colors hover:bg-[var(--color-gold-600)] md:px-5 md:text-sm"
               >
                 Accept All
               </button>
@@ -229,8 +233,9 @@ export function CookieConsent() {
               </button>
             </div>
             <p className="mt-2 text-sm leading-relaxed text-[var(--color-navy-950)]/70">
-              This site currently sets no optional cookies. The choices below are saved for if and when that changes — nothing about
-              using the site or submitting a request depends on them.
+              {googleTag
+                ? "Optional categories are off unless you turn them on. Nothing about using the site or submitting a request depends on them."
+                : "This site currently sets no optional cookies. The choices below are saved for if and when that changes — nothing about using the site or submitting a request depends on them."}
             </p>
 
             <div className="mt-6 space-y-5">
@@ -248,8 +253,9 @@ export function CookieConsent() {
                 <div>
                   <p className="text-sm font-semibold text-[var(--color-navy-950)]">Analytics</p>
                   <p className="mt-1 text-xs leading-relaxed text-[var(--color-navy-950)]/60">
-                    Not currently used. If we add privacy-conscious, aggregate analytics in the future, this controls whether it loads
-                    for you.
+                    {googleTag
+                      ? "Not currently used. Accepting Analytics alone does not load Google Tag Manager or any other Google tag."
+                      : "Not currently used. If we add privacy-conscious, aggregate analytics in the future, this controls whether it loads for you."}
                   </p>
                 </div>
                 <Switch checked={draft.analytics} onChange={(v) => setDraft((d) => ({ ...d, analytics: v }))} label="Analytics cookies" />
@@ -259,7 +265,9 @@ export function CookieConsent() {
                 <div>
                   <p className="text-sm font-semibold text-[var(--color-navy-950)]">Marketing</p>
                   <p className="mt-1 text-xs leading-relaxed text-[var(--color-navy-950)]/60">
-                    Not currently used — we run no advertising or retargeting cookies, and have no current plans to.
+                    {googleTag
+                      ? "Loads Google Tag Manager and Google Ads conversion measurement, to see whether our Google advertising leads to a flight request. Google receives your IP address, browser details and the page you are on, and may set cookies. Your name, email, phone and request details are not sent."
+                      : "Not currently used — we run no advertising or retargeting cookies, and have no current plans to."}
                   </p>
                 </div>
                 <Switch checked={draft.marketing} onChange={(v) => setDraft((d) => ({ ...d, marketing: v }))} label="Marketing cookies" />

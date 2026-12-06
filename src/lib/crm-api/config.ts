@@ -50,6 +50,11 @@ export function parseCrmBaseUrl(raw: string | undefined): { ok: true; origin: st
   return { ok: true, origin: url.origin };
 }
 
+/** Whether a flight request that cannot reach the CRM is e-mailed to the team instead (off unless the setting is exactly "on"; docs/ENVIRONMENT.md). */
+export function outageEmailFallbackEnabled(env: Env): boolean {
+  return env.CRM_OUTAGE_EMAIL_FALLBACK?.trim().toLowerCase() === "on";
+}
+
 export function resolveCrmApiConfig(env: Env, target: CrmApiTarget): CrmApiConfigResult {
   const problems: string[] = [];
   const warnings: string[] = [];

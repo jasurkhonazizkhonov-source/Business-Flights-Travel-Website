@@ -38,7 +38,8 @@ test.describe("photographs ask for a source that fits the size they are drawn at
               sizes: img.sizes,
               chosen: Number(new URL(img.currentSrc, location.href).searchParams.get("w")),
               // The frame, not the image box: a hover zoom or an entrance animation must not change the measurement.
-              drawn: (img.parentElement as HTMLElement).offsetWidth,
+              // (Card photographs sit in a <picture>, which has no box of its own: the frame is around it.)
+              drawn: ((img.closest("picture") ?? img).parentElement as HTMLElement).offsetWidth,
             }))
             .filter((p) => p.drawn > 0),
         );

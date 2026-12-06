@@ -11,6 +11,11 @@ import { defineConfig, devices } from "@playwright/test";
 //   npm run test:infra   (= --project=Infrastructure --no-deps --workers=1)
 const INFRASTRUCTURE_SPECS = [
   /crm-api-client\.spec\.ts$/,
+  /crm-api-changes\.spec\.ts$/, // client + standalone server: changing a request after a lost answer
+  /flight-conversion\.spec\.ts$/, // the advertising event after a first confirmed flight request: notifier rules plus two standalone servers and a stub CRM
+  /google-tag\.spec\.ts$/, // the Tag Manager loader: pure rules, plus two standalone servers (container off and on) with every Google request answered by the test
+  /crm-public-signed-live\.spec\.ts$/, // opt-in: contact and newsletter signing against a real non-production CRM
+  /crm-change-live\.spec\.ts$/, // opt-in: changing a request end to end against a real non-production CRM
   /crm-api-actions-e2e\.spec\.ts$/,
   /crm-contract-live\.spec\.ts$/, // opt-in: skipped unless CRM_CONTRACT_URL / CRM_CONTRACT_KEY point at a non-production CRM
   /crm-journey-live\.spec\.ts$/, // opt-in: the real forms of a standalone website against a real non-production CRM (same variables as crm-signed-live)
@@ -30,6 +35,8 @@ const INFRASTRUCTURE_SPECS = [
   /server-action-surface\.spec\.ts$/, // static scan + the build's server-reference manifest: exactly three public actions, exactly three read-only API routes
   /csp-nonce\.spec\.ts$/, // pure policy tests + standalone servers: a nonce per response, injection refused, the run-time kill switch
   /crm-contract-fixtures\.spec\.ts$/, // the payloads this website sends, as fixtures a copy of which the CRM validates against its real schema
+  /submission-keys\.spec\.ts$/, // pure: a reloaded page does not turn one request into two leads
+  /flight-notifications\.spec\.ts$/, // pure: when the team is e-mailed about a flight request
   /canonical-segments\.spec\.ts$/, // pure: every flight leg takes its airport text from the site's own list
   /image-optimizer\.spec\.ts$/, // pure pattern checks + a standalone server: what /_next/image accepts
   /input-normalization\.spec\.ts$/, // pure: one-line form fields on the server, and accent-insensitive airport matching

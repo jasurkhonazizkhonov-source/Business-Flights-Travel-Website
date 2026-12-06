@@ -94,14 +94,44 @@ HTML-tag verification method specifically, add a `verification: { google:
 "..." }` field to the metadata object in `layout.tsx` once you have a real
 token — don't invent one ahead of time.
 
-## Analytics — not currently implemented
+## Google Tag Manager — code installed, switched off by default
 
-There is no analytics code in this project at all — no script, no
-tracking pixel, no cookie-consent banner, no environment variable to
-configure. The Cookie Policy (`/cookie-policy`) states plainly that the
-site sets no cookies today. If analytics is added in the future, build the
-consent-gating in the same change that adds the tracking script — don't
-let the policy drift out of sync with what the code actually does.
+`GTM_CONTAINER_ID` (optional, read per request: a restart applies it, no rebuild). **Empty = no Google script, no `dataLayer`, and no Google host in the
+Content-Security-Policy**, which is the state of every environment today.
+
+When set to a container id (`GTM-` plus 4 to 12 capitals or digits; anything else is ignored):
+
+* `src/components/analytics/GoogleTag.tsx` loads Google's current Tag Manager installation (`gtm.js?id=...` plus the data-layer set-up) **only after the visitor's saved
+  cookie choice includes "marketing"**. Before any choice, after "Reject", and with only "Analytics" accepted, nothing is requested from Google. It reads the choice through
+  `hasConsent` / `onConsentChange` (`src/lib/consent.ts`) and changes neither the banner nor the categories. Withdrawing consent stops the tag from loading on the next page;
+  a tag already started in that page view cannot be unloaded.
+* The Google Ads destination (`AW-...`) is configured **inside the container**; the page carries no second `gtag.js`.
+* `src/lib/csp.ts` adds image, beacon (`connect-src`) and frame hosts for Google (`GOOGLE_TAG_CSP` in `src/lib/google-tag.ts`); scripts are allowed by nonce only.
+
+**The conversion event.** After the server confirms a flight request **for the first time** (a new request; a repeat whose earlier answer was lost; a change that was applied; never a
+repeat of something already confirmed), the form on the home page (`home_hero`) or the flights page (`flights_page`) pushes one event into the data layer, only while "marketing"
+consent holds at that moment and only if the loader has started (otherwise nothing is pushed or queued):
+
+```
+{ event: "flight_request_submitted", source: "home_hero" | "flights_page", transaction_id: "<random one-time id>" }
+```
+
+Nothing else: no name, e-mail, phone, route, date, price or CRM identifier; the id is random and not derived from the request or lead (`src/lib/google-tag-events.ts`,
+`src/lib/flight-notifier.ts`). Pass `transaction_id` to the Google Ads conversion tag as its transaction ID so that Google also drops a repeated conversion.
+
+**Before setting the variable in production** (none of this is done by the code, and the wording below is a draft for counsel):
+
+1. **Wording.** With the variable set, the cookie banner, Cookie Preferences, Cookie Policy and Privacy Policy describe Google Tag Manager and Google Ads conversion measurement
+   (they say the opposite while it is unset). Have counsel review that wording, and revise the "Last updated" dates of both policies, before turning it on.
+2. **The container's own settings** (Google Tag Manager and Google Ads accounts; not part of this repository, and the website's wording above assumes them):
+   * no automatic collection of user-provided data (email, phone, address) unless enhanced conversions are deliberately approved, with matching wording;
+   * only the automatic measurements actually needed (form, click, scroll, download, video and history-change events are not needed for this conversion);
+   * a Google Ads conversion tag triggered by the custom event `flight_request_submitted`, with a **new** conversion label from the real Google Ads conversion action and
+     `transaction_id` as its transaction ID, a Conversion Linker, and the marketing-consent requirement;
+   * remove or replace any conversion rule that counts a page view of `/flights` (a visit is not a request, and the home page form is not on that page).
+3. Verify in Google Tag Assistant and the Ads account (not possible from this repository), and publish the container only after approval.
+
+The policy text and the variable must stay in step with what the code does: set the variable and approve the wording together.
 
 ## Static operational reference data — no environment variable needed
 
@@ -133,3 +163,13 @@ the result to the visitor (details, endpoints, retries and the gaps: `docs/CRM_A
 ## Cloudflare settings the form suggestions depend on (no new environment variable)
 
 `GET /api/visitor-hint` needs no configuration of its own. It uses `TRUSTED_PROXY=cloudflare` (already set by `compose.yaml`) and Cloudflare's `cf-ipcountry` request header to suggest the phone country code, and returns nothing else. The departure airport is not derived on the server at all: it comes from the visitor's own device location, in their browser, if they allow it (`DEVICE_LOCATION_DEPARTURE_AIRPORT.md`). The "Add visitor location headers" Managed Transform is therefore not needed for any suggestion (it still supplies the city, region and time zone recorded with a submission). See `IP_AND_LOCATION_CAPTURE.md`.
+
+## Optional: e-mail when the CRM cannot be reached - `CRM_OUTAGE_EMAIL_FALLBACK`
+
+Unset or anything but `on` (the default): a flight request that cannot reach the CRM is refused with the ordinary message and the form is kept; nothing is stored or sent.
+
+`on`: after the CRM call has failed for good, the request is e-mailed to the team's Gmail inbox (the same sender and recipient as the normal notification) with the subject
+`NOT CONFIRMED IN CRM — …`, and the visitor is told it may not have been saved but was e-mailed. The CRM may in fact hold it (the answer may only have been lost), so the
+message asks staff to check before entering it. At most one such e-mail per version of a request and 20 per hour per process; nothing is kept on the website. The e-mail
+contains what the normal notification contains (name, contact details, trip, IP address and approximate location): **settle the privacy wording before switching it on.**
+Contact messages and newsletter sign-ups have no e-mail fallback.

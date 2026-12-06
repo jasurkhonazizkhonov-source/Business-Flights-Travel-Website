@@ -1,7 +1,7 @@
-import Image from "next/image";
 import Link from "next/link";
 import type { BlogPost } from "@/data/blog-posts";
 import { formatIsoDate } from "@/lib/format-date";
+import { PhoneAwarePhoto } from "@/components/media/PhoneAwarePhoto";
 
 export function PostCard({
   post,
@@ -16,10 +16,9 @@ export function PostCard({
   return (
     <Link href={`/blog/${post.slug}`} className="group block overflow-hidden rounded-2xl border border-[var(--color-navy-950)]/8 bg-white">
       <div className="relative aspect-[16/10] w-full overflow-hidden">
-        <Image
+        <PhoneAwarePhoto
           src={post.featuredImage}
           alt={post.title}
-          fill
           sizes={sizes}
           className="object-cover transition-transform duration-700 ease-out group-hover:scale-105"
         />

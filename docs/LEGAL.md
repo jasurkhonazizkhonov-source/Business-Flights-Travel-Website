@@ -35,6 +35,15 @@ customers until one has.
    added.** It currently states the Site uses no non-essential third-party
    cookies. If that changes, update the policy in the same change that
    adds the tool — don't let it drift out of sync with reality.
+   **Google Tag Manager (added, switched off by default):** the cookie notice,
+   Cookie Preferences, Cookie Policy and Privacy Policy now have two wordings,
+   chosen by the same setting that loads the tool (`GTM_CONTAINER_ID`,
+   `docs/ENVIRONMENT.md`). Unset (the default, and production today), the
+   original wording stands and is true. Set, they describe Google Tag Manager
+   and Google Ads conversion measurement under the "Marketing" category. The
+   second wording is a draft: counsel must review it, and both policies' "Last
+   updated" dates must be revised, **before** the setting is turned on in
+   production.
 4. **Marketing contact by text message (SMS), promotional offers and offers
    by phone/text — deliberately NOT stated (removed 2026-11-08, pending legal
    review).** The notice under the flight-request button

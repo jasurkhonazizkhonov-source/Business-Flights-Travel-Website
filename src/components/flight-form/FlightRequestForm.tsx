@@ -11,6 +11,7 @@ import { PassengerCabinField } from "./PassengerCabinField";
 import { QuoteConsentNotice } from "./QuoteConsentNotice";
 import { submitFlightRequest } from "@/server/actions/submit-flight-request";
 import { ACTION_FAILURE_MESSAGES, ACTION_TIMEOUT_MS, callAction, isFlightResult } from "@/lib/safe-action";
+import { trackFlightRequestSubmitted, type FlightRequestSource } from "@/lib/google-tag-events";
 import type { AirportOption, FlightRequestInput } from "@/lib/validations/flight-request";
 // Imported from the zod-free options module, not from
 // @/lib/validations/flight-request, so this client component's bundle
@@ -81,8 +82,11 @@ export function FlightRequestForm({
   compact = false,
   initialDestination = null,
   locateOn = "interaction",
+  trackingSource,
 }: {
   compact?: boolean;
+  /** Where this form is, for the one advertising event it may send after a first confirmed request (src/lib/google-tag-events.ts). Absent = this form sends no event. */
+  trackingSource?: FlightRequestSource;
   /** When the browser is asked for the visitor's location, to suggest a departure airport (once per form): "open" = as soon as the form is on screen (the
    * /flights page, whose whole purpose is this form); "interaction" = on the visitor's first use of the form (the home-page form, so that people who only
    * browse the home page are never prompted). */
@@ -121,8 +125,9 @@ export function FlightRequestForm({
   // POST — so the server can recognise a repeat of the same submission and
   // not save it twice: the server action sends it to the CRM as the
   // Idempotency-Key (src/server/actions/submit-flight-request.ts). A reload
-  // mounts a new form and therefore a new key: that is a deliberate new
-  // request. Absent only where randomUUID is unavailable (insecure context);
+  // mounts a new form and therefore a new key; the server still recognises an
+  // identical request sent again shortly afterwards (src/lib/submission-keys.ts),
+  // so nothing needs to be stored in the browser. Absent only where randomUUID is unavailable (insecure context);
   // the server then uses a fresh key per call, which protects only the
   // retries inside that one call.
   const [submissionId] = useState(() => globalThis.crypto?.randomUUID?.());
@@ -141,6 +146,11 @@ export function FlightRequestForm({
   // time-out (callAction) can be much later, so the button must not be driven by it: it is released as soon as the outcome is known.
   const [busy, setBusy] = useState(false);
   const submittingRef = useRef(false);
+  // The versions of this submission already sent without a success. If the visitor changes the form and sends again, the server uses them to ask the CRM to change the
+  // request it may already hold (instead of refusing, or making a second one).
+  const sentRef = useRef<FlightRequestInput[]>([]);
+  // Set when this form has already offered its one advertising event (see handleSubmit).
+  const trackedRef = useRef(false);
   // The field to move to after the next render of the errors (see showFirstError).
   const pendingFocusRef = useRef<string | null>(null);
   // The phone validator is loaded on demand, not with the page (see handleSubmit and src/lib/phone-validator.ts).
@@ -148,7 +158,7 @@ export function FlightRequestForm({
   const skipPhoneFormatCheckRef = useRef(false);
   const [result, setResult] = useState<
     | { status: "idle" }
-    | { status: "success"; summary: NonNullable<Extract<Awaited<ReturnType<typeof submitFlightRequest>>, { ok: true }>["summary"]> }
+    | { status: "success"; summary: NonNullable<Extract<Awaited<ReturnType<typeof submitFlightRequest>>, { ok: true }>["summary"]>; change?: "updated" | "noted" }
     | { status: "error"; message: string }
   >({ status: "idle" });
 
@@ -399,7 +409,9 @@ export function FlightRequestForm({
       // submissionId, which the server turns into one CRM lead (Idempotency-Key), so an attempt whose answer was lost cannot create a second one.
       let outcome: Awaited<ReturnType<typeof callAction<Awaited<ReturnType<typeof submitFlightRequest>>>>>;
       try {
-        outcome = await callAction(() => submitFlightRequest(payload), isFlightResult, ACTION_TIMEOUT_MS.flightRequest);
+        const earlierAttempts = sentRef.current;
+        sentRef.current = [...earlierAttempts.filter((p) => JSON.stringify(p) !== JSON.stringify(payload)), payload].slice(-5);
+        outcome = await callAction(() => submitFlightRequest(earlierAttempts.length ? { ...payload, earlierAttempts } : payload), isFlightResult, ACTION_TIMEOUT_MS.flightRequest);
       } finally {
         submittingRef.current = false;
         setBusy(false);
@@ -411,7 +423,13 @@ export function FlightRequestForm({
       }
       const res = outcome.value;
       if (res.ok) {
-        setResult({ status: "success", summary: res.summary });
+        // The advertising event: only for the first confirmation of this request (a repeat of something already confirmed is not one), only from a form that names its place, at
+        // most once per form (the success panel replaces the form, so there is no second submit; the ref guards a repeated callback), and only while marketing consent holds NOW.
+        if (res.firstConfirmation && trackingSource && !trackedRef.current) {
+          trackedRef.current = true;
+          trackFlightRequestSubmitted(trackingSource);
+        }
+        setResult({ status: "success", summary: res.summary, change: res.change });
       } else {
         // As in the client-validation branch above: a field error below the
         // fold, or inside the closed preferences, must not be silently missed.
@@ -423,7 +441,7 @@ export function FlightRequestForm({
   }
 
   if (result.status === "success") {
-    return <SuccessPanel summary={result.summary} />;
+    return <SuccessPanel summary={result.summary} change={result.change} />;
   }
 
   return (
@@ -794,7 +812,9 @@ export function FlightRequestForm({
 
 function SuccessPanel({
   summary,
+  change,
 }: {
+  change?: "updated" | "noted";
   summary: {
     tripType: string;
     route: string;
@@ -821,6 +841,13 @@ function SuccessPanel({
       <p className="mx-auto mt-2 max-w-md text-sm text-[var(--color-navy-950)]/70">
         We appreciate the opportunity to assist with your trip and will be in touch using the contact information you provided.
       </p>
+      {change && (
+        <p className="mx-auto mt-3 max-w-md text-sm font-medium text-[var(--color-navy-950)]">
+          {change === "updated"
+            ? "We had already received your earlier request, and it now shows these new details."
+            : "We had already received your earlier request and a specialist is working on it. We have passed these changes to them."}
+        </p>
+      )}
 
       <dl className="mx-auto mt-6 grid max-w-md grid-cols-2 gap-x-6 gap-y-3 rounded-2xl bg-[var(--color-cream-100)] p-5 text-left text-sm">
         <dt className="text-[var(--color-navy-950)]/65">Route</dt>

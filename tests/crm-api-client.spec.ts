@@ -329,7 +329,7 @@ test.describe("POST /api/v1/website/flight-inquiries against the stand-in CRM", 
   test("the CRM stores the lead but the reply is lost: the retry carries the same key and is answered as a duplicate - still ONE lead", async () => {
     crm.script("drop-after-store");
     const outcome = await send();
-    expect(outcome).toMatchObject({ status: "duplicate", attempts: 2 });
+    expect(outcome).toMatchObject({ status: "duplicate", attempts: 2, earlierOutcomeUnknown: true });
     expect(crm.requests).toHaveLength(2);
     expect(crm.requests[0].status).toBe(201); // attempt 1 really was processed by the CRM
     expect(crm.requests[1].status).toBe(200);
@@ -355,7 +355,7 @@ test.describe("POST /api/v1/website/flight-inquiries against the stand-in CRM", 
     const sleeps: number[] = [];
     crm.script({ status: 503, body: { ok: false, error: { code: "not_configured", message: "x" } } }, { count: 10 });
     const outcome = await send({ sleeps });
-    expect(outcome).toEqual({ status: "unavailable", reason: "server_error", httpStatus: 503, attempts: 3 });
+    expect(outcome).toEqual({ status: "unavailable", reason: "server_error", httpStatus: 503, attempts: 3, outcomeUnknown: false });
     expect(crm.requests).toHaveLength(3);
     expect(sleeps).toEqual([1_000, 2_000]);
     expect(crm.leadCount()).toBe(0);
@@ -365,7 +365,7 @@ test.describe("POST /api/v1/website/flight-inquiries against the stand-in CRM", 
     crm.script("hang", { count: 3 });
     const started = Date.now();
     const outcome = await send({ timeoutMs: 150 });
-    expect(outcome).toEqual({ status: "unavailable", reason: "timeout", httpStatus: undefined, attempts: 3 });
+    expect(outcome).toEqual({ status: "unavailable", reason: "timeout", httpStatus: undefined, attempts: 3, outcomeUnknown: true });
     expect(Date.now() - started).toBeLessThan(5_000);
     expect(new Set(crm.requests.map((r) => r.headers["idempotency-key"])).size).toBe(1);
   });
@@ -377,7 +377,7 @@ test.describe("POST /api/v1/website/flight-inquiries against the stand-in CRM", 
     const url = dead.url;
     await dead.close();
     const outcome = await postFlightInquiry({ config: { baseUrl: url, apiKey: KEY }, body: {}, idempotencyKey: KEY1, timeoutMs: 500, sleep: async () => undefined });
-    expect(outcome).toEqual({ status: "unavailable", reason: "network", httpStatus: undefined, attempts: 3 });
+    expect(outcome).toEqual({ status: "unavailable", reason: "network", httpStatus: undefined, attempts: 3, outcomeUnknown: true });
   });
 
   test("an unreadable 200 (no leadId) is not trusted: it is retried with the same key, and ends as 'bad_response' if it stays unreadable", async () => {

@@ -84,6 +84,8 @@ export function isFlightResult(value: unknown): value is SubmitFlightRequestResu
   if (!isObject(value)) return false;
   if (value.ok === true) {
     const s = value.summary;
+    if (value.change !== undefined && value.change !== "updated" && value.change !== "noted") return false;
+    if (value.firstConfirmation !== undefined && value.firstConfirmation !== true) return false;
     return (
       isObject(s) &&
       typeof s.tripType === "string" &&

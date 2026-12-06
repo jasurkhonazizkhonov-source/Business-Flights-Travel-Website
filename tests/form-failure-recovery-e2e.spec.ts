@@ -165,6 +165,50 @@ test.describe("form failure recovery (standalone server, stub CRM)", () => {
     await expect(d.submitButton(page)).toBeEnabled(); // the button works again
   }
 
+  // The request reaches the website and the CRM, but the answer never reaches the browser; the visitor cannot know, reloads, and sends the same request again.
+  test("flight request: the answer is lost on its way to the browser, the page is reloaded and the same request sent again - and in a second tab: ONE lead", async ({ browser }) => {
+    const { context, page } = await visitor(browser);
+    const fill = async (target: Page, lastName: string) => {
+      await flight.open(target);
+      await flight.fillIn(target);
+      await target.locator("form").first().getByLabel("Last Name", { exact: true }).fill(lastName);
+    };
+    try {
+      await fill(page, "Reloader");
+      await page.route("**/*", async (route) => {
+        if (!isAction(page, route)) return route.continue();
+        await route.fetch(); // the website does the whole job ...
+        await route.abort("connectionreset"); // ... and the browser hears nothing
+      });
+      await flight.submit(page);
+      await expect(flight.alert(page)).toHaveText(flight.failureMessage, { timeout: 30_000 });
+      expect(crm.leadCount()).toBe(1);
+
+      await page.unroute("**/*");
+      await page.reload();
+      await fill(page, "Reloader");
+      await flight.submit(page);
+      await expect(flight.success(page)).toBeVisible({ timeout: 30_000 });
+
+      const second = await context.newPage();
+      await fill(second, "Reloader");
+      await flight.submit(second);
+      await expect(flight.success(second)).toBeVisible({ timeout: 30_000 });
+
+      expect(crm.leadCount(), "one request, however often it is sent").toBe(1);
+      expect(new Set(crmCalls(flight).map((r) => r.headers["idempotency-key"])).size).toBe(1);
+
+      // A different request is a different lead.
+      const third = await context.newPage();
+      await fill(third, "Somebody-Else");
+      await flight.submit(third);
+      await expect(flight.success(third)).toBeVisible({ timeout: 30_000 });
+      expect(crm.leadCount()).toBe(2);
+    } finally {
+      await context.close();
+    }
+  });
+
   for (const d of drivers) {
     test.describe(d.name, () => {
       // -------- the CALL fails: the page's own handler ---------------------------------------------------------------------------------------------

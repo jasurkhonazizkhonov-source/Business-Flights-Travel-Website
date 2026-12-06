@@ -56,7 +56,7 @@
   width: 100%;
   height: 100%;
 }
-/* Phones and small tablets: smaller pieces, and only two to a side. */
+/* Phones and small tablets: smaller pieces and fewer of them - one to a side on a phone (their processors pay for every moving piece), two on a small tablet. */
 @media (min-width: 640px) {
   .bft-season__item {
     --size: var(--size-wide);
@@ -64,6 +64,11 @@
 }
 @media (max-width: 1023.98px) {
   .bft-season__item:nth-child(n + 3) {
+    display: none;
+  }
+}
+@media (max-width: 639.98px) {
+  .bft-season__item:nth-child(n + 2) {
     display: none;
   }
 }

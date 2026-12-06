@@ -10,6 +10,6 @@ import dynamic from "next/dynamic";
 // hydration pass.
 const CookieConsent = dynamic(() => import("./CookieConsent").then((m) => m.CookieConsent), { ssr: false });
 
-export function DeferredCookieConsent() {
-  return <CookieConsent />;
+export function DeferredCookieConsent({ googleTag = false }: { googleTag?: boolean }) {
+  return <CookieConsent googleTag={googleTag} />;
 }

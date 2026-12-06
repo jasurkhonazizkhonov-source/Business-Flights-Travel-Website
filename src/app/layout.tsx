@@ -4,6 +4,8 @@ import { Header } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
 import { DeferredFloatingDealsButton } from "@/components/layout/DeferredFloatingDealsButton";
 import { DeferredCookieConsent } from "@/components/consent/DeferredCookieConsent";
+import { GoogleTag } from "@/components/analytics/GoogleTag";
+import { googleTagContainerId } from "@/lib/google-tag";
 import { headers } from "next/headers";
 import { MotionProvider } from "@/components/MotionProvider";
 import { EARLY_INPUT_CAPTURE_SCRIPT } from "@/lib/early-input-capture";
@@ -161,6 +163,7 @@ const websiteJsonLd = {
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   // The per-response CSP nonce (set by src/proxy.ts) for the one inline script below.
   const nonce = (await headers()).get("x-nonce") ?? undefined;
+  const googleTagId = googleTagContainerId();
   // Computed server-side (this file has no "use client") and passed down as
   // a small, already-derived prop — see the comment on getNavMenuRegions
   // for why Header/DestinationsMegaMenu (both Client Components) must not
@@ -192,7 +195,9 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
           </main>
           <Footer />
           <DeferredFloatingDealsButton />
-          <DeferredCookieConsent />
+          <DeferredCookieConsent googleTag={googleTagId !== undefined} />
+          {/* Absent unless GTM_CONTAINER_ID is set; then still loads only after the visitor accepts the marketing category (src/lib/google-tag.ts, docs/ENVIRONMENT.md). */}
+          {googleTagId && <GoogleTag containerId={googleTagId} nonce={nonce} />}
         </MotionProvider>
         <Toaster />
         {/* Decoration only, after everything else: loads when the page is idle (src/components/seasonal, docs/SEASONAL_EFFECTS.md). */}

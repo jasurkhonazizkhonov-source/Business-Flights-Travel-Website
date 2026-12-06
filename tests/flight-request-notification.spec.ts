@@ -9,6 +9,8 @@ import {
   sendFlightRequestNotification,
   type FlightRequestNotificationInput,
 } from "../src/lib/email/flight-request-notification";
+import { createFlightNotifier } from "../src/lib/flight-notifier";
+import { createNotificationLedger } from "../src/lib/notification-ledger";
 import type { Mailer, MailMessage } from "../src/lib/email/mailer";
 import { airportSchema, flightRequestSchema } from "../src/lib/validations/flight-request";
 
@@ -530,15 +532,23 @@ test.describe("submit-flight-request.ts call-site ordering (structural regressio
     expect(notifyIdx).toBeGreaterThan(antiSpamIdx);
   });
 
-  test("the notification call appears after the CRM accepted the request, and before the success return", () => {
-    const crmCallIdx = source.indexOf("await postFlightInquiry(");
-    const acceptedIdx = source.indexOf('outcome.status !== "created" && outcome.status !== "duplicate"');
-    const notifyIdx = source.indexOf("sendFlightRequestNotification(", source.lastIndexOf("afterResponse("));
-    const successReturnIdx = source.lastIndexOf("return { ok: true, summary };");
+  test("the team e-mail is asked for only after the CRM answered: after an acceptance and before the success return, after a change only when the CRM made it, and for an outage only through one helper", () => {
+    const at = (text: string) => source.indexOf(text);
+    const crmCallIdx = at("await postFlightInquiry(");
+    const refusedIdx = at('if (outcome.status !== "created" && outcome.status !== "duplicate") {');
+    const acceptedIdx = at("await notifier.accepted(");
     expect(crmCallIdx).toBeGreaterThan(-1);
-    expect(acceptedIdx).toBeGreaterThan(crmCallIdx);
-    expect(notifyIdx).toBeGreaterThan(acceptedIdx); // never for a request the CRM did not accept
-    expect(successReturnIdx).toBeGreaterThan(notifyIdx);
+    expect(refusedIdx).toBeGreaterThan(crmCallIdx);
+    expect(acceptedIdx).toBeGreaterThan(refusedIdx); // never reached for a request the CRM did not accept
+    // The success return (it now also carries `firstConfirmation`, the answer of the same notifier call) comes after the call that decides it.
+    expect(source.lastIndexOf("return { ok: true, summary, ...(first ? { firstConfirmation: true as const } : {}) };")).toBeGreaterThan(acceptedIdx);
+    expect(at("await notifier.changed(")).toBeGreaterThan(at('if (update.status === "changed") {'));
+    expect(at("await notifier.changed(")).toBeLessThan(at('if (update.status === "unavailable") {'));
+    // One place each, and one place that builds and sends the message at all.
+    for (const call of ["notifier.accepted(", "notifier.changed(", "notifier.unavailable(", "await sendFlightRequestNotification("]) expect(source.split(call), call).toHaveLength(2);
+    // The outage path is entered only for an unreachable CRM.
+    expect(source.match(/whenUnavailable\(/g)).toHaveLength(2);
+    expect(source).toContain('return outcome.status === "unavailable" ? whenUnavailable(outcome.outcomeUnknown) : friendlyError();');
     // The website no longer writes the Lead itself.
     expect(source).not.toMatch(/prisma|createWebsiteLead|\.activity\.create/);
   });
@@ -549,28 +559,34 @@ test.describe("submit-flight-request.ts call-site ordering (structural regressio
     expect(notifyBlock).toContain(".catch(");
   });
 
-  test("the notification call is deferred via next/server's after() rather than awaited inline — the customer's response must never block on Gmail being slow or unreachable", () => {
+  test("an accepted request's e-mail is deferred via next/server's after(), so the customer never waits for Gmail; only the switched-on outage e-mail is waited for", async () => {
     expect(source).toContain('import { after } from "next/server"');
-    // The LAST after(): the first one schedules queue distribution (below).
-    const afterIdx = source.lastIndexOf("afterResponse(");
-    expect(afterIdx).toBeGreaterThan(-1);
-    // Searched FROM afterIdx, not from the start of the file — an earlier
-    // comment elsewhere in this file also contains the literal substring
-    // "sendFlightRequestNotification(" (e.g. "...itself never throws (see
-    // that file)"), which a plain source.indexOf() would match first.
-    const notifyIdx = source.indexOf("sendFlightRequestNotification(", afterIdx);
-    expect(notifyIdx).toBeGreaterThan(afterIdx);
-    expect(notifyIdx - afterIdx).toBeLessThan(50); // the notification call is the thing after() wraps, not something unrelated
+    expect(source).toContain('defer: (task) => afterResponse(task, "internal notification"),');
+    expect(source).toContain("outageEmailEnabled: crmOutageEmailEnabled(),");
+    const sent: Array<string | undefined> = [];
+    const deferred: Array<() => Promise<unknown>> = [];
+    const notifier = createFlightNotifier({
+      ledger: createNotificationLedger(),
+      version: "deferred",
+      send: async (kind) => (sent.push(kind), true),
+      defer: async (task) => void deferred.push(task),
+      outageEmailEnabled: false,
+    });
+    await notifier.accepted("created", false);
+    expect(sent, "nothing is sent while the customer waits").toEqual([]);
+    expect(deferred).toHaveLength(1);
+    await deferred[0]();
+    expect(sent).toEqual([undefined]);
   });
 
-  test("a duplicate (a repeat of an already-received submission) returns success BEFORE the notification, and a failure never reaches it", () => {
-    const dupIdx = source.indexOf('if (outcome.status === "duplicate") return { ok: true, summary };');
-    const notifyIdx = source.indexOf("sendFlightRequestNotification(");
-    const failIdx = source.indexOf('if (outcome.status !== "created" && outcome.status !== "duplicate") {');
-    expect(dupIdx).toBeGreaterThan(-1);
-    expect(notifyIdx).toBeGreaterThan(dupIdx);
-    expect(failIdx).toBeGreaterThan(-1);
-    expect(notifyIdx).toBeGreaterThan(failIdx);
+  test("an ordinary repeat answered duplicate is not e-mailed, a switched-off outage sends nothing, and a refused request never reaches the notifier", async () => {
+    expect(source).toContain("await notifier.accepted(outcome.status, outcome.earlierOutcomeUnknown);");
+    let sends = 0;
+    const notifier = createFlightNotifier({ ledger: createNotificationLedger(), version: "repeat", send: async () => (sends++, true), defer: async (task) => void (await task()), outageEmailEnabled: false });
+    await notifier.accepted("duplicate", false);
+    expect(await notifier.unavailable(false)).toBe(false);
+    expect(sends).toBe(0);
+    expect(source.indexOf('if (outcome.status !== "created" && outcome.status !== "duplicate") {')).toBeLessThan(source.indexOf("await notifier.accepted("));
   });
 });
 
@@ -908,7 +924,8 @@ test.describe("flight request idempotency (structural + pure parts; the HTTP beh
   });
 
   test("the submission key is the CRM's Idempotency-Key (a fresh one only when the caller sent none), and the same key serves every retry inside the call", () => {
-    expect(actionSource).toContain("const idempotencyKey = data.submissionId ?? randomUUID();");
+    // The form's key, except that an identical request already sent under another key keeps that one (a reloaded page: src/lib/submission-keys.ts).
+    expect(actionSource).toContain("const { key: idempotencyKey, reused, sameVisitor } = submissionKeys.resolve(data.submissionId ?? randomUUID(), JSON.stringify(body), ip === UNRESOLVED_CLIENT ? undefined : ip);");
     expect(actionSource).toMatch(/postFlightInquiry\(\{[\s\S]*?idempotencyKey,/);
     // exactly one place mints a key, and it is outside any retry loop (the retries are inside postFlightInquiry, which is given the key)
     expect(actionSource.match(/randomUUID\(\)/g)).toHaveLength(1);
@@ -973,15 +990,10 @@ test.describe("after() can never turn a saved request into a customer-facing err
     const helper = source.slice(source.indexOf("async function afterResponse("), source.indexOf("export async function submitFlightRequest("));
     expect(helper).toMatch(/try \{\s*after\(task\);\s*\} catch \(err\) \{[\s\S]*await task\(\);/);
   });
-  test("the one best-effort task (the internal notification) goes through that helper, catches its own failure, and never runs for a duplicate", () => {
-    // The CRM now owns lead creation, queue distribution and the visitor record, so the website has ONE after-response task: the email. One call
-    // site plus the helper's own definition.
+  test("the one best-effort task (the internal notification) goes through that helper and catches its own failure", () => {
+    // The CRM now owns lead creation, queue distribution and the visitor record, so the website has ONE after-response task: the email. One use plus the helper's own definition.
     expect(source.match(/\bafterResponse\(/g)).toHaveLength(2);
-    expect(source.match(/await afterResponse\(/g)).toHaveLength(1);
-    expect(source).toMatch(/internal notification email failed/);
+    expect(source).toMatch(/await sendFlightRequestNotification\([^;]*\.catch\(\(err\) => \{\s*console\.error\(`\[submitFlightRequest\] internal notification email failed/);
     expect(source).not.toMatch(/distribution failed|saveSubmissionInfo|distributeLead/);
-    // The duplicate branch returns before the email is queued.
-    expect(source.indexOf('outcome.status === "duplicate") return')).toBeGreaterThan(-1);
-    expect(source.indexOf('outcome.status === "duplicate") return')).toBeLessThan(source.indexOf("await afterResponse("));
   });
 });

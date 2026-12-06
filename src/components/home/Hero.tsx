@@ -42,7 +42,7 @@ export function Hero() {
         </div>
 
         <Reveal delay={0.24} className="mx-auto mt-10 max-w-4xl lg:mt-14">
-          <FlightRequestForm />
+          <FlightRequestForm trackingSource="home_hero" />
         </Reveal>
       </div>
     </section>

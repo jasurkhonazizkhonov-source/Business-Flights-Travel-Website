@@ -61,6 +61,11 @@ export interface FlightRequestNotificationInput {
   segments: FlightRequestSegment[];
   returnDate?: string; // "YYYY-MM-DD", only meaningful for ROUND_TRIP
   submittedAt: Date;
+  /**
+   * What kind of message this is. Absent = a new request the CRM has accepted. "updated" / "noted": the customer changed an accepted request (the CRM applied it, or kept
+   * the lead as it was and attached the change as a note); "changed": it accepted the change but did not say which. "unconfirmed": the CRM could not be reached.
+   */
+  kind?: "updated" | "noted" | "changed" | "unconfirmed";
   /** What the SERVER learned about the request (never a form field). Every part is optional; nothing absent is shown. */
   submission?: {
     ip?: { address: string; version: IpVersion };
@@ -134,10 +139,21 @@ const TRIP_TYPE_LABEL: Record<FlightRequestNotificationInput["tripType"], string
 };
 
 /** "New Flight Request — JFK → CDG — 2 Travelers". Multi-city uses the first segment's origin and the last segment's destination — the overall journey's endpoints, not invented. IATA codes (not city names) keep it unambiguous and short. */
+const KIND: Record<NonNullable<FlightRequestNotificationInput["kind"]> | "new", { title: string; banner?: string }> = {
+  new: { title: "New Flight Request" },
+  updated: { title: "Changed Flight Request", banner: "The customer changed a request they had already sent. The CRM lead now shows these details; compare them with anything you noted earlier." },
+  noted: { title: "Changed Flight Request", banner: "The customer changed a request that is already being worked on. The CRM lead was NOT changed: the change is attached to it as a note." },
+  changed: { title: "Changed Flight Request", banner: "The customer changed a request they had already sent. Check the CRM lead and its notes: the change is on one of them." },
+  unconfirmed: {
+    title: "NOT CONFIRMED IN CRM — Flight Request",
+    banner: "The booking system could not be reached, so this request may NOT be in the CRM. Check the CRM for it; if it is not there, enter it by hand and contact the customer. The customer was told it may not have been saved.",
+  },
+};
+
 export function buildFlightRequestNotificationSubject(input: FlightRequestNotificationInput): string {
   const first = input.segments[0];
   const last = input.segments[input.segments.length - 1];
-  return `New Flight Request — ${subjectSafe(first.from.iata)} → ${subjectSafe(last.to.iata)} — ${travelerLabel(input)}`;
+  return `${KIND[input.kind ?? "new"].title} — ${subjectSafe(first.from.iata)} → ${subjectSafe(last.to.iata)} — ${travelerLabel(input)}`;
 }
 
 
@@ -372,6 +388,7 @@ export function buildFlightRequestNotificationEmail(input: FlightRequestNotifica
   const logoUrl = `${SITE_URL}/brand/logo-white.png`;
   const sections = buildSections(input);
   const submission = buildSubmissionSection(input);
+  const banner = KIND[input.kind ?? "new"].banner;
 
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -388,9 +405,10 @@ export function buildFlightRequestNotificationEmail(input: FlightRequestNotifica
 
 <tr><td style="background:${NAVY_900};padding:28px 24px;text-align:center;">
 <img src="${logoUrl}" width="170" alt="${escapeHtml(SITE_NAME)}" style="display:block;margin:0 auto 14px;width:170px;max-width:60%;height:auto;">
-<p style="margin:0;font-size:20px;font-weight:700;color:#ffffff;">New Flight Request</p>
+<p style="margin:0;font-size:20px;font-weight:700;color:#ffffff;">${escapeHtml(KIND[input.kind ?? "new"].title)}</p>
 <p style="margin:6px 0 0;font-size:14px;color:${GOLD_500};">From ${escapeHtml(fullName)}</p>
 </td></tr>
+${banner ? `<tr><td style="padding:16px 24px;background:#fdf3e1;border-bottom:1px solid ${BORDER};"><p style="margin:0;font-size:14px;font-weight:700;color:${NAVY_950};">${escapeHtml(banner)}</p></td></tr>` : ""}
 
 ${sectionLabel("Route")}
 ${routeHtml(input)}
@@ -424,8 +442,9 @@ ${sectionHtml(submission)}
 </html>`;
 
   const text = [
-    "BUSINESS FLIGHTS TRAVEL — NEW FLIGHT REQUEST",
+    `BUSINESS FLIGHTS TRAVEL — ${KIND[input.kind ?? "new"].title.toUpperCase()}`,
     `From: ${fullName}`,
+    ...(banner ? ["", banner] : []),
     "",
     "ROUTE",
     routePlainText(input),

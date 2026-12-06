@@ -1,8 +1,8 @@
-import Image from "next/image";
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { destinationPath, type Destination } from "@/data/destinations";
 import { formatFareUSD } from "@/lib/fares";
+import { PhoneAwarePhoto } from "@/components/media/PhoneAwarePhoto";
 
 export function DestinationCard({
   destination,
@@ -26,15 +26,14 @@ export function DestinationCard({
       className="group relative block overflow-hidden rounded-2xl bg-[var(--color-navy-950)] shadow-[0_1px_2px_rgba(10,26,48,0.08)] transition-[translate,box-shadow] duration-300 ease-out hover:-translate-y-1 hover:shadow-[0_16px_32px_-12px_rgba(10,26,48,0.35)]"
     >
       <div className="relative aspect-[3/2] w-full overflow-hidden">
-        <Image
+        <PhoneAwarePhoto
           src={destination.heroImage}
           // Names the place only. The previous "<city> skyline … business-class flight destination" text asserted what the photo
           // shows, which is untrue for many destination photos (an aurora over Tromsø, the Giza Sphinx for Cairo, an arch in Faro).
           alt={`${destination.city}, ${destination.country}`}
-          fill
           sizes={sizes}
           className="object-cover transition-transform duration-700 ease-out group-hover:scale-110"
-          priority={priority}
+          eager={priority}
         />
         {/* The scrim reaches further up the photo than a bare fade-to-navy so
             the white text below keeps >= 4.5:1 over bright skylines (e.g.

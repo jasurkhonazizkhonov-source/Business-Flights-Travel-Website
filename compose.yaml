@@ -56,6 +56,7 @@ services:
       CRM_API_KEY: ${CRM_API_KEY:?Set CRM_API_KEY in .env (the same value as the CRM's WEBSITE_API_KEY)}
       # The CRM Company id the contact form and the newsletter sign-up are filed under (the CRM's public endpoints take it in the body).
       CRM_COMPANY_ID: ${CRM_COMPANY_ID:?Set CRM_COMPANY_ID in .env (the CRM's WEBSITE_API_COMPANY_ID)}
+      CRM_OUTAGE_EMAIL_FALLBACK: ${CRM_OUTAGE_EMAIL_FALLBACK:-}
       # REQUIRED: signs every request to the CRM (and carries the visitor's IP / approximate location inside the signature). Identical to the CRM's LEAD_INGEST_SECRET.
       LEAD_INGEST_SECRET: ${LEAD_INGEST_SECRET:?Set LEAD_INGEST_SECRET in .env (the same value as the CRM's; at least 32 characters)}
       # --- visitor IP: the origin is reachable only through cloudflared, which carries Cloudflare's CF-Connecting-IP ---
@@ -72,6 +73,9 @@ services:
       CSP_SCRIPT_MODE: ${CSP_SCRIPT_MODE:-}
       # The seasonal and holiday decoration: empty = on, "off" = no decoration and no footer control (a restart, no rebuild). docs/SEASONAL_EFFECTS.md.
       SEASONAL_EFFECTS: ${SEASONAL_EFFECTS:-}
+      # Google Tag Manager container id (GTM-...). EMPTY = NO Google script and no Google host in the Content-Security-Policy (the default). When set, the container still loads only
+      # after the visitor accepts the "marketing" cookie category. Do not set it before the cookie wording is approved and the container is reviewed: docs/ENVIRONMENT.md.
+      GTM_CONTAINER_ID: ${GTM_CONTAINER_ID:-}
       # --- notification email (Gmail SMTP, one sender address, app password) ---
       GMAIL_SENDER_EMAIL: ${GMAIL_SENDER_EMAIL:?Set GMAIL_SENDER_EMAIL in .env}
       GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD:?Set GMAIL_APP_PASSWORD in .env}

@@ -12,6 +12,9 @@ test.describe("design integrity", () => {
       const link = links.nth(i);
       await expect(link.locator("svg.lucide-star")).toHaveCount(0);
       await expect(link).toContainText("opens in a new tab");
+      // An invitation, not a claim: the Trustpilot profile has no reviews (checked 2026-11-29). Change the wording back only once it does.
+      await expect(link).toContainText("Review Us on Trustpilot");
+      await expect(link).not.toContainText(/our reviews/i);
     }
   });
 
@@ -41,8 +44,35 @@ test.describe("design integrity", () => {
         .toBeLessThanOrEqual(0);
       const top = await dialog.evaluate((el) => el.getBoundingClientRect().top);
       expect(top).toBeGreaterThanOrEqual(0);
+      // With the cookie notice still open, no part of the popover is left behind it either.
+      const notice = page.getByRole("region", { name: "Cookie notice" });
+      await expect(notice).toBeVisible();
+      await expect
+        .poll(async () => (await dialog.evaluate((el) => el.getBoundingClientRect().bottom)) - (await notice.boundingBox())!.y, { timeout: 5000 })
+        .toBeLessThanOrEqual(0);
     });
   }
+
+  test("once the visitor uses the calendar, paging through months of different heights leaves the page where it is", async ({ page }) => {
+    await page.goto("/flights");
+    await page.waitForTimeout(1500);
+    await page.locator('button[aria-haspopup="dialog"]').first().click();
+    const dialog = page.getByRole("dialog").first();
+    await expect(dialog.locator(".rdp-day_button").first()).toBeAttached();
+    await page.waitForTimeout(1200); // the opening scroll has finished
+    const next = dialog.locator("button.rdp-button_next");
+    await next.click();
+    await page.waitForTimeout(700); // were the page still being moved, it would move after this first change of month
+    const settled = await page.evaluate(() => Math.round(window.scrollY));
+    const heights = new Set<number>();
+    for (let month = 0; month < 6; month++) {
+      await next.click();
+      await page.waitForTimeout(250);
+      heights.add(await dialog.evaluate((el) => Math.round(el.getBoundingClientRect().height)));
+    }
+    expect(heights.size, "the months really do differ in height").toBeGreaterThan(1);
+    expect(await page.evaluate(() => Math.round(window.scrollY))).toBe(settled);
+  });
 
   test("flight form: a failed submit marks the invalid airport field and ties its message to it (aria-invalid + aria-describedby)", async ({ page }) => {
     await page.goto("/flights");

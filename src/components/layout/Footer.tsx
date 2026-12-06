@@ -154,7 +154,7 @@ export function Footer() {
           >
             {/* Not a row of filled stars: no rating has been verified, and five green stars beside "Trustpilot" reads as a 5-star score. */}
             <MessageSquareText size={14} className="text-[var(--color-gold-400)]" aria-hidden="true" />
-            Read Our Reviews on Trustpilot
+            Review Us on Trustpilot
             <span className="sr-only"> (opens in a new tab)</span>
           </a>
           {TRUST_BADGES.map((badge) => (

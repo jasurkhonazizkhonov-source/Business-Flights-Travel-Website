@@ -36,14 +36,17 @@ const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(r
 // ---- the flight inquiry --------------------------------------------------------------------------------------------------------------------
 
 export type FlightInquiryOutcome =
-  /** 201 (created) or 200 (this key was already received for the same request). Either way the CRM has the lead. */
-  | { status: "created" | "duplicate"; leadId: string; attempts: number }
+  /**
+   * 201 (created) or 200 (this key was already received for the same request). Either way the CRM has the lead.
+   * `earlierOutcomeUnknown`: an earlier attempt of this same call got no usable answer, so a "duplicate" here is most likely that attempt's own lead.
+   */
+  | { status: "created" | "duplicate"; leadId: string; attempts: number; earlierOutcomeUnknown: boolean }
   /** 400 / 409 / 413 / 415: the CRM refused THIS request. Retrying cannot help. `fieldPaths` are rule paths only, never values. */
   | { status: "rejected"; httpStatus: number; code: string; fieldPaths: string[]; attempts: number }
   /** 401 / 404: the credential or the route is wrong (rotated key, public hostname). An operator problem; never retried. */
   | { status: "misconfigured"; httpStatus: number; attempts: number }
-  /** Every attempt failed with something retryable. The outcome at the CRM is unknown only if the last failure was a timeout/network error. */
-  | { status: "unavailable"; reason: "timeout" | "network" | "rate_limited" | "server_error" | "bad_response"; httpStatus?: number; attempts: number };
+  /** Every attempt failed with something retryable. `outcomeUnknown`: at least one attempt may have reached the CRM and been stored. */
+  | { status: "unavailable"; reason: "timeout" | "network" | "rate_limited" | "server_error" | "bad_response"; httpStatus?: number; attempts: number; outcomeUnknown: boolean };
 
 const successSchema = z.object({ ok: z.literal(true), leadId: z.string().min(1).max(100), duplicate: z.boolean() });
 const errorSchema = z.object({
@@ -98,6 +101,7 @@ export async function postFlightInquiry(
 
   let last: Extract<FlightInquiryOutcome, { status: "unavailable" }>["reason"] = "network";
   let lastStatus: number | undefined;
+  let outcomeUnknown = false;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     let wait = BACKOFF_MS[Math.min(attempt - 1, BACKOFF_MS.length - 1)];
     let res: Response | undefined;
@@ -117,7 +121,7 @@ export async function postFlightInquiry(
       const json = await readJson(res).catch(() => undefined);
       if (status === 200 || status === 201) {
         const parsed = successSchema.safeParse(json);
-        if (parsed.success) return { status: parsed.data.duplicate ? "duplicate" : "created", leadId: parsed.data.leadId, attempts: attempt };
+        if (parsed.success) return { status: parsed.data.duplicate ? "duplicate" : "created", leadId: parsed.data.leadId, attempts: attempt, earlierOutcomeUnknown: outcomeUnknown };
         last = "bad_response"; // an unreadable success reply: the lead may exist - the SAME key makes asking again safe
       } else if (status === 429) {
         last = "rate_limited";
@@ -137,9 +141,70 @@ export async function postFlightInquiry(
         };
       }
     }
+    outcomeUnknown ||= mayHaveBeenStored(res?.status);
     if (attempt < maxAttempts) await sleep(wait);
   }
-  return { status: "unavailable", reason: last, httpStatus: lastStatus, attempts: maxAttempts };
+  return { status: "unavailable", reason: last, httpStatus: lastStatus, attempts: maxAttempts, outcomeUnknown };
+}
+
+/** After a failed attempt: could the CRM have stored it anyway? Not after a refusal it makes before saving (429 limited, 503 not available). */
+const mayHaveBeenStored = (status: number | undefined) => status !== 429 && status !== 503;
+
+// ---- a changed flight request (the same submission key, a different body) ------------------------------------------------------------------
+
+export type FlightUpdateOutcome =
+  /** The CRM accepted the change: applied to the lead ("updated"), attached as a note because somebody is working on it ("noted"), or already its latest version. */
+  | { status: "changed"; outcome: "updated" | "noted" | "unchanged"; leadId: string; attempts: number; earlierOutcomeUnknown: boolean }
+  /** This CRM has no update operation (404 or 405), or it refused the change (409, 428, 400...). Nothing was written. */
+  | { status: "refused"; httpStatus: number; attempts: number }
+  | { status: "unavailable"; httpStatus?: number; attempts: number; outcomeUnknown: boolean };
+
+const updateSchema = z.object({ ok: z.literal(true), leadId: z.string().min(1).max(100), outcome: z.enum(["updated", "noted", "unchanged"]) });
+
+/**
+ * PUT /api/v1/website/flight-inquiries/{key}. `knownVersions` are the SHA-256 digests of the exact bodies this website sent before under the key: the CRM applies the
+ * change only if its latest version is one of them, so a change can never silently overwrite another. Signed afresh per attempt; retrying the same body is safe.
+ */
+export async function putFlightInquiry(options: Common & { config: CrmApiConfig; body: unknown; idempotencyKey: string; knownVersions: string[]; sign?: RequestSigner; maxAttempts?: number }): Promise<FlightUpdateOutcome> {
+  const { config } = options;
+  const fetchImpl: FetchLike = options.fetchImpl ?? ((input, init) => fetch(input, init));
+  const sleep = options.sleep ?? defaultSleep;
+  const maxAttempts = Math.max(1, options.maxAttempts ?? DEFAULT_FLIGHT_ATTEMPTS);
+  const path = `${FLIGHT_PATH}/${encodeURIComponent(options.idempotencyKey)}`;
+  const payload = JSON.stringify(options.body);
+  const baseHeaders: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+    Authorization: `Bearer ${config.apiKey ?? ""}`,
+    "If-Match": options.knownVersions.map((v) => `"${v}"`).join(", "),
+  };
+  let lastStatus: number | undefined;
+  let outcomeUnknown = false;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    let wait = BACKOFF_MS[Math.min(attempt - 1, BACKOFF_MS.length - 1)];
+    let res: Response | undefined;
+    try {
+      const headers = { ...baseHeaders, ...(options.sign?.({ method: "PUT", path, companyId: config.companyId ?? "", body: payload }) ?? {}) };
+      res = await fetchImpl(`${config.baseUrl}${path}`, { method: "PUT", headers, body: payload, signal: AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS), redirect: "error", cache: "no-store" });
+    } catch {
+      lastStatus = undefined;
+    }
+    if (res) {
+      lastStatus = res.status;
+      const json = await readJson(res).catch(() => undefined);
+      if (res.status === 200) {
+        const parsed = updateSchema.safeParse(json);
+        if (parsed.success) return { status: "changed", outcome: parsed.data.outcome, leadId: parsed.data.leadId, attempts: attempt, earlierOutcomeUnknown: outcomeUnknown };
+      } else if (res.status === 429) {
+        wait = retryAfterMs(res) ?? wait;
+      } else if (![500, 502, 503, 504].includes(res.status)) {
+        return { status: "refused", httpStatus: res.status, attempts: attempt };
+      }
+    }
+    outcomeUnknown ||= mayHaveBeenStored(res?.status);
+    if (attempt < maxAttempts) await sleep(wait);
+  }
+  return { status: "unavailable", httpStatus: lastStatus, attempts: maxAttempts, outcomeUnknown };
 }
 
 // ---- the public (unauthenticated) endpoints: contact inquiry and newsletter -------------------------------------------------------------------

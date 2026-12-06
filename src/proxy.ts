@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { contentSecurityPolicy, cspScriptMode } from "@/lib/csp";
+import { googleTagContainerId } from "@/lib/google-tag";
 
 // Next.js 16 "proxy" (the former middleware): mints a fresh nonce for every request and sets the Content-Security-Policy that carries it, on BOTH the request
 // (Next reads the nonce from the request's CSP header and stamps it on its own inline framework scripts while it renders) and the response (the browser enforces
@@ -11,7 +12,7 @@ export function proxy(request: NextRequest) {
     return new NextResponse(null, { status: 405, headers: { Allow: "GET, HEAD, POST", "Cache-Control": "no-store" } });
   }
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
-  const policy = contentSecurityPolicy({ nonce, mode: cspScriptMode(), dev: process.env.NODE_ENV !== "production" });
+  const policy = contentSecurityPolicy({ nonce, mode: cspScriptMode(), dev: process.env.NODE_ENV !== "production", googleTag: googleTagContainerId() !== undefined });
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set("x-nonce", nonce);
   requestHeaders.set("Content-Security-Policy", policy);

@@ -14,6 +14,8 @@ import type { AddressInfo } from "node:net";
 //   400 invalid_json / validation_failed   STRICT body: unknown fields are rejected (including companyId and submissionId)
 //   201 {ok,leadId,duplicate:false}  new key;   200 {..,duplicate:true}  same key + same request;   409 idempotency_key_reused  same key, different request
 // The lead id is derived from the key exactly like the CRM's deriveWebsiteLeadId.
+// With `updates: true` it also has PUT /api/v1/website/flight-inquiries/{key} (a changed request; CRM docs, "Changing a request"): If-Match lists SHA-256s of bodies sent before;
+//   200 {ok,leadId,outcome:"updated"|"noted"|"unchanged",revision}, 404 unknown key, 409 version_conflict, 428 precondition_required. Without it, like an older CRM, PUT is refused.
 // It also verifies the signed visitor context (x-ct-visitor-context / x-ct-visitor-signature) with its own, independent HMAC code.
 
 export const STUB_ALLOWED_FIELDS = [
@@ -53,6 +55,9 @@ export type StubCrm = {
   requests: RecordedRequest[];
   /** Number of distinct leads created through the v1 endpoint. */
   leadCount: () => number;
+  /** An agent has taken the lead: later changes are only noted. */
+  markWorked: (key: string) => void;
+  versionCount: (key: string) => number;
   /** Number of distinct contact inquiries stored through /api/public/contact-inquiry (a repeat of the same submissionId is not a new one). */
   inquiryCount: () => number;
   /** Answer the next `count` requests to `path` (any path when omitted) with `response` instead of the real behaviour. */
@@ -164,9 +169,9 @@ function validateFlightBody(body: Record<string, unknown>): Issue[] {
   return issues.slice(0, 10);
 }
 
-export async function startStubCrm(options: { apiKey: string; companyId?: string; ingestSecret?: string }): Promise<StubCrm> {
+export async function startStubCrm(options: { apiKey: string; companyId?: string; ingestSecret?: string; updates?: boolean }): Promise<StubCrm> {
   const requests: RecordedRequest[] = [];
-  const leads = new Map<string, { hash: string; leadId: string }>();
+  const leads = new Map<string, { hash: string; leadId: string; versions: string[]; worked: boolean }>();
   // Contact inquiries keyed like the CRM's contact route: by the optional `submissionId`, with the same message required for a repeat.
   const inquiries = new Map<string, { fingerprint: string; id: string }>();
   let unkeyedInquiries = 0;
@@ -208,6 +213,25 @@ export async function startStubCrm(options: { apiKey: string; companyId?: string
         }
       }
 
+      // ---- PUT /api/v1/website/flight-inquiries/{key} ----------------------------------------------------------------------------
+      const change = /^\/api\/v1\/website\/flight-inquiries\/([^/]+)$/.exec(path);
+      if (change && req.method === "PUT" && options.updates) {
+        if ((headers.authorization ?? "") !== `Bearer ${options.apiKey}`) return fail(401, "unauthorized", "Missing or invalid credentials.");
+        const tags = (headers["if-match"] ?? "").split(",").map((t) => t.trim().replace(/^"|"$/g, ""));
+        if (tags.length > 10 || !tags.every((t) => /^[0-9a-f]{64}$/.test(t))) return fail(428, "precondition_required", "Send If-Match.");
+        record.visitor = verifyVisitor(headers, options.ingestSecret, Date.now(), { method: "PUT", path, companyId: options.companyId ?? "test-company", bodyText }, nonces);
+        if (options.ingestSecret && record.visitor.state !== "verified") return fail(401, "invalid_signature", "The request signature is missing or invalid.");
+        record.json = JSON.parse(bodyText) as Record<string, unknown>;
+        const issues = validateFlightBody(record.json);
+        if (issues.length) return fail(400, "validation_failed", "The request did not pass validation.", issues);
+        const lead = leads.get(decodeURIComponent(change[1]));
+        if (!lead) return fail(404, "not_found", "No request was received under this key.");
+        const sha = createHash("sha256").update(Buffer.from(bodyText, "utf8")).digest("hex");
+        if (lead.versions.at(-1) === sha) return send(200, { ok: true, leadId: lead.leadId, outcome: "unchanged", revision: lead.versions.length });
+        if (!tags.includes(lead.versions.at(-1) as string)) return fail(409, "version_conflict", "This request has changed.");
+        lead.versions.push(sha);
+        return send(200, { ok: true, leadId: lead.leadId, outcome: lead.worked ? "noted" : "updated", revision: lead.versions.length });
+      }
       if (req.method !== "POST") return fail(405, "method_not_allowed", "POST only");
 
       // ---- POST /api/v1/website/flight-inquiries -------------------------------------------------------------------------------
@@ -234,7 +258,7 @@ export async function startStubCrm(options: { apiKey: string; companyId?: string
         const existing = leads.get(key);
         if (!existing) {
           const leadId = derivedLeadId(key);
-          leads.set(key, { hash, leadId });
+          leads.set(key, { hash, leadId, versions: [createHash("sha256").update(Buffer.from(bodyText, "utf8")).digest("hex")], worked: false });
           return send(201, { ok: true, leadId, duplicate: false });
         }
         if (existing.hash !== hash) return fail(409, "idempotency_key_reused", "This Idempotency-Key was already used for a different request.");
@@ -298,6 +322,8 @@ export async function startStubCrm(options: { apiKey: string; companyId?: string
     url: `http://127.0.0.1:${port}`,
     requests,
     leadCount: () => leads.size,
+    markWorked: (key: string) => void ((leads.get(key) as { worked: boolean }).worked = true),
+    versionCount: (key: string) => leads.get(key)?.versions.length ?? 0,
     inquiryCount: () => inquiries.size + unkeyedInquiries,
     script: (response, o = {}) => void scripts.push({ response, remaining: o.count ?? 1, path: o.path }),
     clearScripts: () => void (scripts.length = 0),

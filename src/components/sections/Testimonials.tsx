@@ -46,7 +46,7 @@ export function Testimonials() {
           >
             {/* Not a row of filled stars: no rating has been verified, and five green stars beside "Trustpilot" reads as a 5-star score. */}
             <MessageSquareText size={16} className="text-[var(--color-gold-600)]" aria-hidden="true" />
-            See Our Reviews on Trustpilot
+            Review Us on Trustpilot
             <ExternalLink size={14} className="text-[var(--color-navy-950)]/40" aria-hidden="true" />
             <span className="sr-only">(opens in a new tab)</span>
           </a>
